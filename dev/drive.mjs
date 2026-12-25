@@ -3,7 +3,7 @@
 import { createRequire } from 'node:module';
 const { chromium } = createRequire('/opt/')('playwright');
 
-export async function launch({ base = 'http://127.0.0.1:5173/', out = '.', size = [1440, 900], save = null, meta = null, query = '' } = {}) {
+export async function launch({ base = 'http://127.0.0.1:5173/', out = '.', size = [1440, 900], save = null, meta = null, query = '', speed = 1 } = {}) {
   const browser = await chromium.launch();
   const page = await browser.newPage({ viewport: { width: size[0], height: size[1] } });
   const errors = [];
@@ -15,6 +15,12 @@ export async function launch({ base = 'http://127.0.0.1:5173/', out = '.', size 
     if (s) localStorage.setItem('arrival/run/v1', JSON.stringify(s));
     if (m) localStorage.setItem('arrival/meta/v1', JSON.stringify(m));
   }, [save, meta]);
+  // The battle clock follows performance.now, so a faster clock is a faster battle (three times is the most it can use).
+  if (speed !== 1) await page.addInitScript((k) => {
+    const now = performance.now.bind(performance), raf = window.requestAnimationFrame.bind(window);
+    performance.now = () => now() * k;
+    window.requestAnimationFrame = (f) => raf((t) => f(t * k));
+  }, speed);
   await page.goto(`${base}?debug&nopaint${query}`);
   const t0 = Date.now();
   const d = {
@@ -51,6 +57,34 @@ export async function launch({ base = 'http://127.0.0.1:5173/', out = '.', size 
     body: (id) => page.evaluate((i) => { const s = window.__ap.stage.bodySpot(i); return s && [s.x, s.y]; }, id),
     arrow: (id) => page.evaluate((i) => { const s = window.__ap.stage.arrowSpot(i); return s && [s.x, s.y]; }, id),
     plane: (x, z) => page.evaluate(([a, b]) => { const s = window.__ap.stage.toScreen(a, b); return [s.x, s.y]; }, [x, z]),
+    /** Let a bot play the battle on screen to its end; `policy` is source text over the exports of sim/bots. */
+    async bot(policy = 'bots.greedy()') {
+      await d.battle();
+      return page.evaluate(async (src) => {
+        const bots = await import('/src/sim/bots.ts'), step = await import('/src/sim/step.ts');
+        const p = new Function('bots', `return ${src}`)(bots);
+        const log = [], b = window.__ap.battle, from = performance.now();
+        const why = () => ({ over: b.state.over, tick: b.state.tick, combos: Object.keys(b.state.combos), log });
+        while (window.__ap.battle === b && performance.now() - from < 400000) {
+          const s = b.state;
+          if (s.over) { await new Promise((r) => setTimeout(r, 50)); continue; }
+          if (!s.act) {
+            const calm = !s.bodies.some((q) => q.files.some((f) => f.kind === 'update'));
+            const jump = { type: 'jump' };
+            const late = s.tick > s.gateAt + 100;
+            const a = (calm || late) && step.check(s, jump).ok ? jump : p.pick(s);
+            const ok = b.act(a);
+            log.push((ok ? '' : 'REFUSED ') + JSON.stringify(a));
+            if (!ok) await new Promise((r) => setTimeout(r, 100));
+          }
+          await new Promise((r) => requestAnimationFrame(r));
+        }
+        return why();
+      }, policy);
+    },
+    /** The screens now up, by class name. */
+    screens: () => page.evaluate(() => [...document.querySelectorAll('.ap-screen')].map((e) => e.className)),
+    buttons: () => page.evaluate(() => [...document.querySelectorAll('button')].filter((b) => b.offsetParent !== null && !b.disabled).map((b) => b.className + ':' + b.textContent.trim())),
     async drag(from, to, { hold = null } = {}) {
       if (!from || !to) throw new Error(`drag needs two spots, got ${from} -> ${to}`);
       await page.mouse.move(...from); await page.mouse.down();

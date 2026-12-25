@@ -96,7 +96,7 @@ export async function play(host: HTMLElement): Promise<never> {
     const left = new Promise<null>((resolve) => { abandon = () => resolve(null); });
     const result = await Promise.race([current.done, left]);
     if (!result) current.stop();
-    current = null;
+    current = debug.battle = null;
     abandon = null;
     return result;
   }
