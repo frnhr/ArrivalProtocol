@@ -9,3 +9,5 @@
 html, body { margin: 0; height: 100%; overflow: hidden; background: #04070d; color: var(--ink); font-family: var(--mono); font-size: 14px; -webkit-font-smoothing: antialiased; user-select: none; -webkit-user-select: none; touch-action: none; }
 #app { position: fixed; inset: 0; }
 button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; }
+
+.screens > * { pointer-events: auto; }

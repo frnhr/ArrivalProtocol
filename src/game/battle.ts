@@ -1,14 +1,17 @@
 import { BEAT } from '../sim/files';
 import { preview, type Preview } from '../sim/preview';
-import { bodyById, check, cloneState, findFile, has, isWhite, start, tick, type Refusal } from '../sim/step';
+import { bodyById, canUndo, check, cloneState, findFile, has, isWhite, start, tick, undoTo, type Refusal } from '../sim/step';
 import type { Action, Event, State } from '../sim/types';
-import type { BattleUi, Frame, Hand, Sound, Stage } from './contracts';
+import type { Frame, Hand, Sound, Stage } from './contracts';
+import type { BattleHud } from '../ui/battle';
 
 /** Real seconds a beat lasts. Long enough to watch a part fly, short enough that a five-beat move is still under 3 s. */
 const BEAT_SEC = 0.56;
 const TICK_SEC = BEAT_SEC / BEAT;
 /** A press this short and this still is a click: the file stays in the hand until the next click. */
 const CLICK_MS = 260, CLICK_PX = 7;
+/** Seconds a new player may look at the first picture before a ghost hand shows what hands do here. */
+const DEMO_AFTER = 3.5;
 
 const WHY: Record<Refusal, string> = {
   busy: '', gone: 'gone', bubble: 'bubble up', locked: 'locked', full: 'folder full', 'you-need-a-ship': 'not a ship',
@@ -16,7 +19,8 @@ const WHY: Record<Refusal, string> = {
   over: '', 'too-near': '',
 };
 
-export interface BattleResult { state: State; opening: State; actions: Action[] }
+/** `actions` is null when the battle was rewound: then there is no single uncut take of it to play back. */
+export interface BattleResult { state: State; opening: State; actions: Action[] | null }
 
 export interface Battle {
   readonly done: Promise<BattleResult>;
@@ -27,11 +31,12 @@ export interface Battle {
 }
 
 export interface BattleDeps {
-  stage: Stage; ui: BattleUi; sound: Sound;
+  stage: Stage; ui: BattleHud; sound: Sound;
   region: number; entry: boolean;
   /** Play these moves back at full speed with nobody at the controls. */
   replay?: Action[];
-  onDemo?: (state: State) => void;
+  /** What the ghost hand shows a player who has not moved yet. */
+  demo?: (state: State) => { file: number; to: number | null } | null;
 }
 
 /** One battle, from the first picture to the jump: owns the clock, the hand and the queue. */
@@ -39,7 +44,7 @@ export function runBattle(opening: State, deps: BattleDeps): Battle {
   const { stage, ui, sound } = deps;
   let state = cloneState(opening);
   let undoState: State | null = null;
-  const actions: Action[] = [];
+  let actions: Action[] | null = [];
   let hand: Hand = { kind: 'none' };
   let sticky = false;                                    // picked up with a click, not held down
   let downAt = { x: 0, y: 0, t: 0 };
@@ -47,6 +52,8 @@ export function runBattle(opening: State, deps: BattleDeps): Battle {
   let queued: Action | null = null;                      // chosen while time was still running
   let spaceDown = false;
   let paused = false, stopped = false, overFor = 0;
+  let ready = Boolean(deps.replay);                     // the ship has dropped out of the jump and the windows are up
+  let idleFor = 0, demoShown = false;
   let acc = 0, flow = 0, time = 0, last = performance.now();
   let shown: Preview | null = null, shownKey = '';
   let script = deps.replay?.slice() ?? null;
@@ -54,7 +61,10 @@ export function runBattle(opening: State, deps: BattleDeps): Battle {
   const done = new Promise<BattleResult>((resolve) => { finish = resolve; });
 
   stage.open(state, deps.region, { entry: deps.entry });
-  if (!script) ui.open(state);
+  if (!script) {
+    ui.close();
+    void stage.cue('arrive').then(() => { if (!stopped) { ui.open(state); ready = true; } });
+  }
 
   // ------------------------------------------------------------ acting
 
@@ -62,7 +72,9 @@ export function runBattle(opening: State, deps: BattleDeps): Battle {
     const snapshot = cloneState(state);
     if (!start(state, a)) return false;
     if (a.type !== 'wait') undoState = snapshot;
-    actions.push(a);
+    actions?.push(a);
+    idleFor = 0;
+    ui.stopDemo();
     if (!script && a.type !== 'wait') { ui.echo(a, snapshot); sound.ui('drop'); }
     if (state.events.length) flush(snapshot);
     acc = 0;
@@ -70,7 +82,7 @@ export function runBattle(opening: State, deps: BattleDeps): Battle {
   }
 
   function act(a: Action): boolean {
-    if (state.over || paused) return false;
+    if (state.over || paused || !ready) return false;
     if (state.act) {
       // Never swallow an order: while a file is still flying the next one waits its turn.
       queued = a;
@@ -89,22 +101,24 @@ export function runBattle(opening: State, deps: BattleDeps): Battle {
     state.events = [];
     if (!list.length) return;
     stage.events(list, state, before);
+    if (list.some((e) => e.k === 'hop') && !script && !state.over) void stage.cue('hop');
     if (!script) ui.events(list, state);
     sound.events(list, state);
   }
 
-  function rewind(): void {
-    const me = bodyById(state, state.youBody);
-    if (!undoState || state.act || !me || !has(me, 'undo')) return;
-    state = cloneState(undoState);
-    const mine = bodyById(state, state.youBody)!;
-    const at = mine.files.findIndex((f) => f.kind === 'undo');
-    if (at >= 0) mine.files.splice(at, 1);
+  function rewind(): boolean {
+    if (!undoState || !canUndo(undoState, state)) return false;
+    state = undoTo(undoState, state);
     undoState = null;
-    actions.length = 0;                                  // a rewound battle has no single uncut take to replay
+    actions = null;
+    queued = null;
+    overFor = 0;
+    acc = 0;
+    state.events = [];
     stage.open(state, deps.region, { entry: deps.entry });
     ui.open(state);
     sound.ui('snap');
+    return true;
   }
 
   // ------------------------------------------------------------ what the hand means
@@ -156,7 +170,7 @@ export function runBattle(opening: State, deps: BattleDeps): Battle {
     if (over) return false;
     const p = stage.pick(x, y);
     if (p.arrow !== null) { hand = { kind: 'arrow', body: p.arrow }; return true; }
-    if (p.gate && state.tick >= state.gateAt) { act({ type: 'jump' }); return false; }
+    if (p.gate) { act({ type: 'jump' }); return false; }
     if (p.body === null) return false;
     // Your own hull flies; a machine on anybody's hull comes off. Your machines come off from the window, or by
     // grabbing the machine itself when you cannot fly anyway.
@@ -178,7 +192,7 @@ export function runBattle(opening: State, deps: BattleDeps): Battle {
   const onDown = (e: PointerEvent): void => {
     pointer = { x: e.clientX, y: e.clientY };
     sound.unlock();
-    if (paused || state.over || script) return;
+    if (paused || state.over || script || !ready) return;
     if (e.button === 2) { hand = { kind: 'none' }; sticky = false; return; }
     if (e.button !== 0) return;
     if (sticky) return;                                  // the matching pointerup drops it
@@ -234,7 +248,7 @@ export function runBattle(opening: State, deps: BattleDeps): Battle {
     queued = null;
     if (next && check(state, next).ok) { begin(next); return; }
     if (script) { stopped = true; finish({ state, opening, actions }); return; }
-    if (spaceDown && hand.kind === 'none') begin({ type: 'wait', beats: 1 });
+    if (spaceDown && ready && hand.kind === 'none') begin({ type: 'wait', beats: 1 });
   }
 
   function refreshPreview(): void {
@@ -266,7 +280,7 @@ export function runBattle(opening: State, deps: BattleDeps): Battle {
     const picked = stage.pick(pointer.x, pointer.y);
     const f: Frame = {
       state, dt: paused ? 0 : dt, flow, time, hand, pointer, preview: shown,
-      alpha: state.act ? Math.min(1, acc / TICK_SEC) : 1,
+      alpha: state.act ? Math.min(1, acc / TICK_SEC) : 0,
       plane: stage.toPlane(pointer.x, pointer.y),
       hoverBody: over && over.kind !== 'chrome' ? over.body : over ? null : picked.body,
       hoverFile: over?.kind === 'tile' ? over.file : over ? null : picked.file,
@@ -274,6 +288,13 @@ export function runBattle(opening: State, deps: BattleDeps): Battle {
     stage.frame(f);
     if (!script) ui.frame(f);
     sound.frame(f);
+    if (ready && deps.demo && !demoShown && hand.kind === 'none' && !state.act && (idleFor += dt) > DEMO_AFTER) {
+      const d = deps.demo(state);
+      demoShown = true;
+      if (d) ui.demo(d.file, d.to);
+    }
+    // An undo.exe aboard is a second life: the move that killed you never happened.
+    if (state.over === 'dead' && overFor > 1.1 && !script && rewind()) { requestAnimationFrame(frame); return; }
     if (state.over && !script && overFor > (state.over === 'dead' ? 1.1 : 0.05)) {
       stopped = true;
       void leave();
@@ -288,7 +309,7 @@ export function runBattle(opening: State, deps: BattleDeps): Battle {
     let going = true;
     const loop = (): void => {
       if (!going) return;
-      stage.frame({ state, alpha: 1, dt: 1 / 60, flow: 1, time: (time += 1 / 60), hand: { kind: 'none' }, pointer, plane: { x: 0, z: 0 }, hoverBody: null, hoverFile: null, preview: null });
+      stage.frame({ state, alpha: 0, dt: 1 / 60, flow: 1, time: (time += 1 / 60), hand: { kind: 'none' }, pointer, plane: { x: 0, z: 0 }, hoverBody: null, hoverFile: null, preview: null });
       requestAnimationFrame(loop);
     };
     loop();
@@ -309,13 +330,12 @@ export function runBattle(opening: State, deps: BattleDeps): Battle {
   }
 
   requestAnimationFrame((now) => { last = now; frame(now); });
-  if (!script) void stage.cue('arrive');
 
   return {
     done, act,
     get state() { return state; },
     pause(on) { paused = on; if (on) { hand = { kind: 'none' }; sticky = false; spaceDown = false; } },
-    stop() { stopped = true; cleanup(); if (!script) ui.close(); script = null; },
+    stop() { stopped = true; cleanup(); if (!deps.replay) ui.close(); },
   };
 }
 

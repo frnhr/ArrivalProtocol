@@ -54,6 +54,7 @@ export class Tile {
     this.kind = f.kind;
     const def = FILES[f.kind];
     this.el = div(`bt-tile k-${f.kind}${PROGRAM_BELOW.has(f.kind) ? ' program' : ''}`);
+    this.el.dataset.file = String(f.id);
     div('bt-ico', this.el).innerHTML = f.kind === 'you' ? FACE : icon(f.kind);
     const cut = def.name.indexOf('.');
     div('bt-name', this.el).innerHTML = `${def.name.slice(0, cut)}<em>${def.name.slice(cut)}</em>`;
