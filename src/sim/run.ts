@@ -1,5 +1,5 @@
-import { FILES, HULLS } from './files';
-import { encounter, LOOT, type BossId, type NodeKind, type NodeSpec, type Ship } from './encounters';
+import { BEAT, FILES, HULLS } from './files';
+import { encounter, gateBeats, LOOT, type BossId, type NodeKind, type NodeSpec, type Ship } from './encounters';
 import { hashSeed, makeRng } from './rng';
 import { has, isShip } from './step';
 import type { ComboId, FileKind, HullKind, PatchId, State } from './types';
@@ -158,26 +158,28 @@ export function settle(run: Run, node: MapNode, s: State): Outcome {
   for (const b of others.slice(2)) run.safe += b.crew;
   run.at = node.id;
   run.visited.push(node.id);
-  run.beats += Math.round(s.tick / 10);
+  run.beats += Math.round(s.tick / BEAT);
   run.battles++;
   for (const c of s.combos) run.combos[c] = (run.combos[c] ?? 0) + 1;
-  const late = Math.max(0, Math.round((s.tick - s.gateAt) / 10));
+  // Winning early is never punished: only beats past the gate's own time feed the bar.
+  const late = Math.max(0, Math.round((s.tick - Math.max(s.gateAt, gateBeats(node.spec) * BEAT)) / BEAT));
   run.install = Math.min(100, run.install + (node.spec.kind === 'derelict' ? 4 : 6) + late);
   const patch = nextPatch(run);
   if (patch) run.patches.push(patch);
   if (node.spec.kind === 'entry') { run.done = 'home'; run.safe = people(run); run.fleet = run.fleet.map((f) => ({ ...f, crew: 0 })); }
   return {
     freed: others.map((b, i) => ({ name: b.name, hull: b.hull, crew: b.crew, follows: i < 2 })),
-    people: people(run), gained: people(run) - before, beats: Math.round(s.tick / 10), combos: s.combos.slice(), patch, install: run.install,
+    people: people(run), gained: people(run) - before, beats: Math.round(s.tick / BEAT), combos: s.combos.slice(), patch, install: run.install,
   };
 }
 
-/** Between battles files move freely inside your fleet: no clock is running. */
+/** Between battles files move freely inside your fleet: no clock is running. An update aboard stays where it is. */
 export function rearrange(run: Run, from: { ship: number; index: number }, to: { ship: number; index: number }): boolean {
   const a = run.fleet[from.ship], b = run.fleet[to.ship];
   const kind = a?.files[from.index];
   if (!a || !b || !kind) return false;
   if (a !== b && b.files.length >= HULLS[b.hull].slots) return false;
+  if (a !== b && kind === 'update') return false;        // nobody in the convoy will take it: throw it out in a battle
   a.files.splice(from.index, 1);
   b.files.splice(Math.max(0, Math.min(b.files.length, to.index)), 0, kind);
   if (kind === 'you' && a !== b) run.fleet = [b, ...run.fleet.filter((f) => f !== b)];

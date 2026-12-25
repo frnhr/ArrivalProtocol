@@ -1,17 +1,23 @@
 import { BEAT, FILES, HULLS, PROGRAM_BELOW, TUNE, WEAPONS } from './files';
-import type { Action, Body, BodySeed, Cause, ComboId, FileInst, FileKind, State } from './types';
+import type { Act, Action, Body, BodySeed, Cause, ComboId, FileInst, FileKind, State } from './types';
 
 // The whole game in one file: `start` begins an action, `tick` moves the world 1/10 beat. The world only ticks while an
 // action is in progress. No randomness and no clock in here, so previews, undo, replays and bots all agree with play.
 
 // ---------------------------------------------------------------- reading a state
 
-export const has = (b: Body, kind: FileKind): boolean => b.files.some((f) => f.kind === kind);
-export const bodyById = (s: State, id: number | null): Body | undefined =>
-  id === null ? undefined : s.bodies.find((b) => b.id === id);
+// These two run many times per body per tick, and the director and the preview run thousands of ticks: plain loops.
+export function has(b: Body, kind: FileKind): boolean {
+  for (const f of b.files) if (f.kind === kind) return true;
+  return false;
+}
+export function bodyById(s: State, id: number | null): Body | undefined {
+  if (id !== null) for (const b of s.bodies) if (b.id === id) return b;
+  return undefined;
+}
 export const isShip = (b: Body): boolean => HULLS[b.hull].ship;
-/** White: the update flies it, and you are not in there with it. */
-export const isWhite = (b: Body): boolean => has(b, 'update') && !has(b, 'you');
+/** White: a ship the update flies, and you are not in there with it. A loose update floating in space flies nothing. */
+export const isWhite = (b: Body): boolean => isShip(b) && has(b, 'update') && !has(b, 'you');
 export const bubbleUp = (b: Body): boolean => has(b, 'shield') && b.bubbleDown === 0;
 /** A white ship's bubble also keeps your hands out. */
 export const closed = (b: Body): boolean => isWhite(b) && bubbleUp(b);
@@ -27,20 +33,26 @@ export function findFile(s: State, id: number): { body: Body; index: number; fil
 /** Your own ship is at your fingertips; anywhere else you dig one beat per file on top. */
 export const digBeats = (s: State, body: Body, index: number): number => (body.id === s.youBody ? 0 : index);
 
-const lockedBy = (s: State, body: Body, index: number): boolean =>
-  body.id !== s.youBody && index > 0 && body.files[index - 1]!.kind === 'lock';
+const under = (body: Body, index: number, program: FileKind): boolean => index > 0 && body.files[index - 1]!.kind === program;
 
-const zipped = (body: Body, index: number): boolean => index > 0 && body.files[index - 1]!.kind === 'zip';
+/** A clock doubles whatever is under it: weapons, a shield's bubble, an engine's speed, even the update's appetite. */
+const pace = (body: Body, kind: FileKind): number => body.files.some((f, i) => f.kind === kind && under(body, i, 'clock')) ? 2 : 1;
+
+const lockedBy = (s: State, body: Body, index: number): boolean =>
+  body.id !== s.youBody && under(body, index, 'lock');
 
 export function transferBeats(body: Body, index: number): number {
   const size = FILES[body.files[index]!.kind].size;
-  return zipped(body, index) ? Math.max(1, Math.ceil(size / 2)) : size;
+  return under(body, index, 'zip') ? Math.max(1, Math.ceil(size / 2)) : size;
 }
 
 /** The weapon or engine an arrow belongs to: re-aiming a ship means reaching the topmost of these. */
 export function arrowIndex(b: Body): number {
   return b.files.findIndex((f) => WEAPONS.has(f.kind) || f.kind === 'engine' || f.kind === 'link');
 }
+
+/** Math.hypot guards against overflow we cannot have, and costs several times as much. */
+const dist2d = (dx: number, dz: number): number => Math.sqrt(dx * dx + dz * dz);
 
 const clampArena = (x: number, z: number): { x: number; z: number } => ({
   x: Math.max(-TUNE.arena.x, Math.min(TUNE.arena.x, x)),
@@ -52,7 +64,7 @@ export function flyPoint(s: State, x: number, z: number): { x: number; z: number
   const me = bodyById(s, s.youBody)!;
   let p = clampArena(x, z);
   let dx = p.x - me.x, dz = p.z - me.z;
-  let dist = Math.hypot(dx, dz);
+  let dist = dist2d(dx, dz);
   if (dist > TUNE.flyMax) {
     p = { x: me.x + (dx / dist) * TUNE.flyMax, z: me.z + (dz / dist) * TUNE.flyMax };
   }
@@ -60,13 +72,13 @@ export function flyPoint(s: State, x: number, z: number): { x: number; z: number
     if (b.id === me.id || (!isShip(b) && b.hull !== 'moon' && b.hull !== 'rock')) continue;
     const gap = HULLS[b.hull].r + HULLS[me.hull].r + 0.3;
     dx = p.x - b.x; dz = p.z - b.z;
-    dist = Math.hypot(dx, dz);
+    dist = dist2d(dx, dz);
     if (dist < gap) {
       const ux = dist > 0.01 ? dx / dist : 1, uz = dist > 0.01 ? dz / dist : 0;
       p = clampArena(b.x + ux * gap, b.z + uz * gap);
     }
   }
-  return { ...p, dist: Math.hypot(p.x - me.x, p.z - me.z) };
+  return { ...p, dist: dist2d(p.x - me.x, p.z - me.z) };
 }
 
 export type Refusal =
@@ -98,7 +110,7 @@ export function check(s: State, a: Action): { ok: true; cost: Cost } | { ok: fal
       if (!has(me, 'engine')) return no('no-engine');
       const p = flyPoint(s, a.x, a.z);
       if (p.dist < 0.5) return no('too-near');
-      return yes(0, Math.max(1, Math.ceil(p.dist / TUNE.flySpeed)));
+      return yes(0, Math.max(1, Math.ceil(p.dist / (TUNE.flySpeed * pace(me, 'engine')))));
     }
     case 'aim': {
       const b = bodyById(s, a.body), t = bodyById(s, a.target);
@@ -117,15 +129,16 @@ export function check(s: State, a: Action): { ok: true; cost: Cost } | { ok: fal
       const exe = findFile(s, a.exe);
       if (!exe || exe.file.kind !== a.type) return no('gone');
       if (isWhite(exe.body)) return no('not-yours');
+      const reach = digBeats(s, exe.body, exe.index);
       if (a.type === 'sleep') {
         const b = bodyById(s, a.body);
         if (!b) return no('gone');
-        return closed(b) ? no('bubble') : yes(0, 1, b);
+        return closed(b) ? no('bubble') : yes(reach, 1, b);
       }
       const hit = findFile(s, a.file);
       if (!hit || hit.file.id === exe.file.id || hit.file.kind === 'you') return no('gone');
       if (closed(hit.body)) return no('bubble');
-      return yes(digBeats(s, hit.body, hit.index), 1, hit.body);
+      return yes(reach, 1, hit.body);                       // it reaches any depth: that is what makes it worth a slot
     }
     case 'drop':
     case 'move': {
@@ -166,7 +179,7 @@ export function addBody(s: State, seed: BodySeed): Body {
   const b: Body = {
     id: s.nextId++, hull: seed.hull, name: seed.name ?? def.name, x: seed.x, z: seed.z,
     slots: def.slots, files: seed.files.map((k) => makeFile(s, k)), target: null, crew: seed.crew ?? 0,
-    freed: seed.freed ?? false, ttl: seed.ttl === undefined ? null : seed.ttl * BEAT, bubbleDown: 0, asleep: 0,
+    freed: (seed.freed ?? false) && !seed.files.includes('update'), ttl: seed.ttl === undefined ? null : seed.ttl * BEAT, bubbleDown: 0, asleep: 0,
     owner: null, age: 0, bounce: 0, turned: false,
   };
   if (b.files.length > b.slots) throw new Error(`${b.name} holds ${b.slots} files, got ${b.files.length}`);
@@ -197,6 +210,24 @@ function combo(s: State, id: ComboId, body: number): void {
 
 function removeBody(s: State, b: Body): void {
   s.bodies = s.bodies.filter((o) => o.id !== b.id);
+  if (b.id !== s.youBody || s.act?.lifted?.kind !== 'you' || s.act.action.type !== 'move') return;
+  // Your ship is gone while you are in the beam: from here on, where you are going is where you are.
+  const to = bodyById(s, s.act.action.to);
+  if (to) followYou(s, b.id, to);
+  else die(s);
+}
+
+function die(s: State): void {
+  if (s.over) return;
+  s.over = 'dead';
+  s.events.push({ k: 'dead' });
+}
+
+/** Arrows on you follow you, not your ship. */
+function followYou(s: State, from: number, to: Body): void {
+  s.youBody = to.id;
+  for (const b of s.bodies) if (b.target === from && b.id !== to.id) b.target = to.id;
+  if (to.target === from) to.target = null;
 }
 
 function shatter(s: State, b: Body): void {
@@ -206,26 +237,45 @@ function shatter(s: State, b: Body): void {
 
 /** The body lost its update (stolen, shot, eaten, deleted): its people have their ship back. */
 function lostUpdate(s: State, b: Body): void {
-  if (has(b, 'update') || !isShip(b) || b.freed || b.id === s.youBody) return;
+  if (has(b, 'update') || !isShip(b) || b.freed) return;
+  if (b.id === s.youBody && b.crew === 0) return;      // cleaning up your own empty ship rescues nobody
   b.freed = true;
   b.target = null;
   b.turned = false;
+  // Your side lets go of a rescued ship: nobody keeps shooting at people they just got out.
+  for (const o of s.bodies) if (o.target === b.id && !isWhite(o)) { o.target = null; o.turned = false; }
   s.events.push({ k: 'freed', body: b.id, crew: b.crew });
 }
 
-interface Boom { x: number; z: number; from: number; gift: boolean }
+/** An update landed on a ship you are not in: whoever was flying it, it is hostile now. */
+function infect(s: State, b: Body): void {
+  if (!isWhite(b)) return;
+  b.freed = false;
+  b.target = null;
+  b.turned = false;
+  s.events.push({ k: 'infected', body: b.id });
+}
 
-export function burnAt(s: State, b: Body, index: number, booms: Boom[]): void {
+/** What a bang earns if it reaches a white ship: your bomb in its folder, a bomb rock set off, a missile sent back. */
+interface Boom { x: number; z: number; from: number; trick: 'trojan' | 'demolition' | 'return' | null }
+
+export function burnAt(s: State, b: Body, index: number, booms: Boom[], cause?: Cause): void {
   const f = b.files[index]!;
   b.files.splice(index, 1);
   s.events.push({ k: 'burn', body: b.id, file: f.id, kind: f.kind, index });
-  if (f.kind === 'you') { s.over = 'dead'; s.events.push({ k: 'dead' }); }
-  if (f.kind === 'bomb') booms.push({ x: b.x, z: b.z, from: b.id, gift: Boolean(f.byPlayer) && isWhite(b) });
+  if (f.kind === 'you') die(s);
+  if (f.kind === 'bomb') {
+    const trick = f.byPlayer && isWhite(b) ? 'trojan'
+      : b.hull === 'rock' && (cause === 'shot' || cause === 'ram') ? 'demolition'
+      : b.hull === 'missile' && b.turned && b.owner !== s.youBody ? 'return' : null;
+    booms.push({ x: b.x, z: b.z, from: b.id, trick });
+  }
   if (f.kind === 'update') lostUpdate(s, b);
 }
 
-function hit(s: State, b: Body, cause: Cause, booms: Boom[], hops = 0): void {
-  if (!s.bodies.includes(b)) return;
+/** Returns true when a bubble took it. */
+function hit(s: State, b: Body, cause: Cause, booms: Boom[], hops = 0): boolean {
+  if (!s.bodies.includes(b)) return false;
   const link = b.files.find((f) => f.kind === 'link' && f.n > 0);
   const victim = bodyById(s, b.target);
   if (link && victim && hops < TUNE.linkHops && cause !== 'flare' && cause !== 'entry') {
@@ -234,21 +284,19 @@ function hit(s: State, b: Body, cause: Cause, booms: Boom[], hops = 0): void {
     if (b.id === s.youBody && isWhite(victim)) combo(s, 'hotpotato', victim.id);
     if (link.n === 0) burnAt(s, b, b.files.indexOf(link), booms);
     hit(s, victim, 'link', booms, hops + 1);
-    return;
+    return false;
   }
-  if (has(b, 'shield')) {
-    const full = FILES.shield.period! * BEAT;
-    if (b.bubbleDown === 0) {
-      b.bubbleDown = full;
-      s.events.push({ k: 'pop', body: b.id });
-      return;
-    }
-    if (b.bubbleDown === full) return;   // it popped this very tick: one bang is one bang
-  }
+  if (bubbleUp(b)) { pop(s, b); return true; }
   s.events.push({ k: 'hit', body: b.id, cause });
-  if (b.files.length === 0) { shatter(s, b); return; }
-  burnAt(s, b, 0, booms);
+  if (b.files.length === 0) { shatter(s, b); return false; }
+  burnAt(s, b, 0, booms, cause);
   if (b.files.length === 0 && !isShip(b)) shatter(s, b);
+  return false;
+}
+
+function pop(s: State, b: Body): void {
+  b.bubbleDown = FILES.shield.period! * BEAT;
+  s.events.push({ k: 'pop', body: b.id });
 }
 
 function runBooms(s: State, booms: Boom[]): void {
@@ -258,14 +306,17 @@ function runBooms(s: State, booms: Boom[]): void {
     s.shake = s.shake.filter((t) => s.tick - t < 8);
     s.shake.push(s.tick);
     if (s.shake.length === 3) combo(s, 'chain', boom.from);
-    if (boom.gift) combo(s, 'trojan', boom.from);
     const hits = TUNE.boomHits;
+    let struckWhite = false;
     for (const b of s.bodies.slice()) {
-      const near = Math.hypot(b.x - boom.x, b.z - boom.z) < TUNE.boomR + HULLS[b.hull].r;
+      const near = dist2d(b.x - boom.x, b.z - boom.z) < TUNE.boomR + HULLS[b.hull].r;
       if (!near) continue;
       const soft = isWhite(b) && s.mods.patches.includes('dampers') ? hits - 1 : hits;
-      for (let i = 0; i < soft; i++) hit(s, b, 'boom', booms);
+      struckWhite ||= isWhite(b);
+      // One bang is one bang: a bubble takes all of it.
+      for (let i = 0; i < soft; i++) if (hit(s, b, 'boom', booms)) break;
     }
+    if (boom.trick && struckWhite) combo(s, boom.trick, boom.from);
   }
 }
 
@@ -273,7 +324,7 @@ function runBooms(s: State, booms: Boom[]): void {
 
 /** The bodies a shot from `b` toward `t` meets, nearest first, up to `reach`. */
 export function alongLine(s: State, b: Body, tx: number, tz: number, reach: number): Body[] {
-  const len = Math.hypot(tx - b.x, tz - b.z) || 1;
+  const len = dist2d(tx - b.x, tz - b.z) || 1;
   const ux = (tx - b.x) / len, uz = (tz - b.z) / len;
   const met: { b: Body; d: number }[] = [];
   for (const o of s.bodies) {
@@ -296,11 +347,11 @@ function fire(s: State, b: Body, f: FileInst, index: number, booms: Boom[]): voi
   const main = bodyById(s, b.target);
   if (!main) return;
   const targets = [main];
-  if (index > 0 && b.files[index - 1]?.kind === 'fan') {
+  if (under(b, index, 'fan')) {
     const side = isWhite(main);
     const more = s.bodies
       .filter((o) => o.id !== b.id && o.id !== main.id && isShip(o) && isWhite(o) === side)
-      .sort((p, q) => Math.hypot(p.x - b.x, p.z - b.z) - Math.hypot(q.x - b.x, q.z - b.z) || p.id - q.id);
+      .sort((p, q) => dist2d(p.x - b.x, p.z - b.z) - dist2d(q.x - b.x, q.z - b.z) || p.id - q.id);
     targets.push(...more.slice(0, 2));
   }
   for (const t of targets) {
@@ -310,7 +361,7 @@ function fire(s: State, b: Body, f: FileInst, index: number, booms: Boom[]): voi
     if (f.kind === 'rail') {
       const last = line[line.length - 1] ?? t;
       s.events.push({ k: 'shot', from: b.id, to: last.id, x: last.x, z: last.z, rail: true });
-      for (const o of line) { scoreShot(s, b, o); hit(s, o, 'shot', booms); }
+      for (const o of line) if (s.bodies.includes(o)) { scoreShot(s, b, o); hit(s, o, 'shot', booms); }
       continue;
     }
     const first = line[0] ?? t;
@@ -323,7 +374,7 @@ function fire(s: State, b: Body, f: FileInst, index: number, booms: Boom[]): voi
 
 function launch(s: State, b: Body, t: Body): void {
   if (s.bodies.length >= 24) return;
-  const len = Math.hypot(t.x - b.x, t.z - b.z) || 1;
+  const len = dist2d(t.x - b.x, t.z - b.z) || 1;
   const out = HULLS[b.hull].r + 0.6;
   const m = addBody(s, {
     hull: 'missile', files: ['bomb', 'engine'],
@@ -338,29 +389,40 @@ function launch(s: State, b: Body, t: Body): void {
 
 function grab(s: State, b: Body, t: Body): void {
   s.events.push({ k: 'shot', from: b.id, to: t.id, x: t.x, z: t.z, rail: false });
-  if (bubbleUp(t)) { t.bubbleDown = FILES.shield.period! * BEAT; s.events.push({ k: 'pop', body: t.id }); return; }
+  if (bubbleUp(t)) { pop(s, t); return; }
   const f = t.files[0];
   if (!f || (f.kind === 'you' && !isShip(b))) return;
   if (b.files.length >= b.slots) return;
   t.files.shift();
   b.files.unshift(f);
+  settleIn(b, f);
   s.events.push({ k: 'steal', from: t.id, to: b.id, file: f.id, kind: f.kind });
   if (!isWhite(b) && isWhite(t)) combo(s, 'pickpocket', t.id);
-  if (f.kind === 'update') lostUpdate(s, t);
-  if (f.kind === 'you') moveYou(s, t, b);
+  if (f.kind === 'update') { lostUpdate(s, t); infect(s, b); }
+  if (f.kind === 'you') board(s, t.id, b);
   if (t.files.length === 0 && !isShip(t)) shatter(s, t);
 }
 
-/** Arrows on you follow you, not your ship. */
-function moveYou(s: State, from: Body, to: Body): void {
-  s.youBody = to.id;
-  for (const b of s.bodies) if (b.target === from.id && b.id !== to.id) b.target = to.id;
-  if (!from.turned) from.target = null;
-  if (to.target === to.id) to.target = null;
-  if (has(to, 'update')) to.target = null;
+/** A machine bolted onto a new hull starts its cycle over. */
+function settleIn(to: Body, f: FileInst): void {
+  f.t = (FILES[f.kind].period ?? 0) * BEAT;
+  if (f.kind === 'shield') to.bubbleDown = f.t;
+}
+
+/** You are in another ship now, by your own beam or by somebody's hook. */
+function board(s: State, fromId: number, to: Body): void {
+  followYou(s, fromId, to);
+  const from = bodyById(s, fromId);
+  if (from) {
+    // Its arrow stays as it was: an empty ship goes on shooting at it, and with an engine it rams it.
+    if (isWhite(from)) infect(s, from);
+    else if (from.crew > 0) from.freed = true;           // the people you leave behind fly it themselves
+  }
+  if (has(to, 'update')) to.target = null;               // its arrow was the update's; yours points at white ships
   to.turned = false;
   to.ttl = null;
-  s.events.push({ k: 'hop', from: from.id, to: to.id });
+  if (s.act?.action.type === 'fly') s.act.left = 0;      // hooked out of the ship you were flying
+  s.events.push({ k: 'hop', from: fromId, to: to.id });
 }
 
 // ---------------------------------------------------------------- starting and finishing an action
@@ -369,8 +431,10 @@ export function start(s: State, a: Action): boolean {
   const c = check(s, a);
   if (!c.ok) return false;
   if (a.type === 'jump') { s.over = 'jumped'; s.events.push({ k: 'jumped' }); return true; }
+  // Fly to where the order really ends (in range, off the rocks), so the world matches the price that was checked.
+  const action: Action = a.type === 'fly' ? { type: 'fly', x: flyPoint(s, a.x, a.z).x, z: flyPoint(s, a.x, a.z).z } : a;
   s.act = {
-    action: a, dig: c.cost.dig, left: c.cost.left, total: c.cost.dig + c.cost.left,
+    action, dig: c.cost.dig, left: c.cost.left, total: c.cost.dig + c.cost.left,
     lifted: null, from: null, touching: c.cost.touching,
   };
   if (a.type === 'move' || a.type === 'drop' || a.type === 'rm' || a.type === 'sleep') {
@@ -386,97 +450,92 @@ export function start(s: State, a: Action): boolean {
 function lift(s: State, body: Body, index: number): void {
   const act = s.act!;
   const f = body.files[index]!;
-  const copier = index > 0 && body.files[index - 1]!.kind === 'copy' && f.kind !== 'you' && f.kind !== 'update'
-    ? body.files[index - 1]! : null;
-  if (act.action.type === 'move' && act.action.to !== body.id || act.action.type === 'drop') {
-    if (copier) {
-      body.files[index] = { ...f, id: s.nextId++ };
-      body.files.splice(index - 1, 1);
-      s.events.push({ k: 'burn', body: body.id, file: copier.id, kind: 'copy', index: index - 1 });
-    } else body.files.splice(index, 1);
+  const reorder = act.action.type === 'move' && act.action.to === body.id;
+  if (!reorder && under(body, index, 'copy') && f.kind !== 'you' && f.kind !== 'update') {
+    const copier = body.files[index - 1]!;
+    body.files[index] = { ...f, id: s.nextId++ };
+    body.files.splice(index - 1, 1);
+    s.events.push({ k: 'burn', body: body.id, file: copier.id, kind: 'copy', index: index - 1 });
   } else body.files.splice(index, 1);
+  act.from = body.id;                                    // a hook may have moved it since the dig began
   act.lifted = f;
   s.events.push({ k: 'lift', file: f.id, kind: f.kind, from: body.id });
-  if (isWhite(body) || f.kind === 'update') {
-    if (WEAPONS.has(f.kind) && f.t <= BEAT && body.target !== null) combo(s, 'lastsecond', body.id);
-  }
+  if (isWhite(body) && WEAPONS.has(f.kind) && f.t <= BEAT && body.asleep === 0) combo(s, 'lastsecond', body.id);
   if (f.kind === 'bomb' && body.hull === 'missile' && body.target === s.youBody) combo(s, 'defused', body.id);
   if (f.kind === 'update') {
     const before = body.freed;
     lostUpdate(s, body);
     if (!before && body.freed) combo(s, 'eviction', body.id);
   }
-  // The missile without its engine drifts; a folder with nothing left in it is gone, unless it is a real ship.
+  // A folder with nothing left in it is gone, unless it is a real ship.
   if (body.files.length === 0 && !isShip(body)) shatter(s, body);
 }
 
-function finish(s: State, booms: Boom[]): void {
+function finish(s: State): void {
   const act = s.act!;
   s.act = null;
   const a = act.action;
   if (a.type === 'aim') {
     const b = bodyById(s, a.body), t = bodyById(s, a.target);
-    if (!b || !t) return;
+    if (!b || !t || closed(b)) return;
     b.target = t.id;
     b.turned = true;
     s.events.push({ k: 'aim', body: b.id, target: t.id, by: 'you' });
     return;
   }
+  const f = act.lifted;
+  if (!f) return;
   if (a.type === 'rm') {
     const v = findFile(s, a.file);
-    if (!v) return;
+    if (!v || closed(v.body)) { bounceBack(s, act, f, a.file); return; }
     v.body.files.splice(v.index, 1);
     s.events.push({ k: 'burn', body: v.body.id, file: v.file.id, kind: v.file.kind, index: v.index });
     if (v.file.kind === 'update') lostUpdate(s, v.body);
     if (v.body.files.length === 0 && !isShip(v.body)) shatter(s, v.body);
-    return;
-  }
-  if (a.type === 'sleep') {
+  } else if (a.type === 'sleep') {
     const b = bodyById(s, a.body);
-    if (b) b.asleep = TUNE.sleep * BEAT;
-    return;
+    if (!b || closed(b)) { bounceBack(s, act, f, a.body); return; }
+    b.asleep = TUNE.sleep * BEAT;
+  } else if (a.type === 'drop') float(s, f, a.x, a.z);
+  else if (a.type === 'move') {
+    const to = bodyById(s, a.to);
+    if (!to || to.files.length >= to.slots || closed(to)) { bounceBack(s, act, f, a.to); return; }
+    if (f.kind === 'update' && act.from === s.youBody && to.id !== s.youBody && isShip(to) && !to.freed) combo(s, 'regift', to.id);
+    mount(s, act, f, to, isWhite(to) ? 0 : a.index);
   }
-  if (a.type !== 'move' && a.type !== 'drop') return;
-  const f = act.lifted;
-  if (!f) return;
-  f.t = (FILES[f.kind].period ?? 0) * BEAT;
-  if (a.type === 'drop') { float(s, f, a.x, a.z); return; }
-  const to = bodyById(s, a.to);
-  if (!to || to.files.length >= to.slots || closed(to)) {
-    s.events.push({ k: 'refused', file: f.id, to: a.to });
-    const back = bodyById(s, act.from);
-    if (back && back.files.length < back.slots && (f.kind === 'you' || f.kind === 'update')) mount(s, f, back, 0);
-    else if (f.kind === 'you') { s.over = 'dead'; s.events.push({ k: 'dead' }); }
-    else float(s, f, to?.x ?? 0, (to?.z ?? 0) + 2.5);
-    return;
-  }
-  mount(s, f, to, isWhite(to) ? 0 : a.index);
-  void booms;
 }
 
-function mount(s: State, f: FileInst, to: Body, index: number): void {
+/** The way in closed while the file was in the beam: it goes home, or floats where home was. */
+function bounceBack(s: State, act: Act, f: FileInst, to: number): void {
+  s.events.push({ k: 'refused', file: f.id, to });
+  const back = bodyById(s, act.from);
+  if (back && back.files.length < back.slots && !closed(back)) mount(s, act, f, back, f.kind === 'you' ? back.files.length : 0);
+  else if (f.kind === 'you') die(s);
+  else {
+    const near = back ?? bodyById(s, to) ?? bodyById(s, s.youBody);
+    float(s, f, near?.x ?? 0, (near?.z ?? 0) + 2.5);
+  }
+}
+
+function mount(s: State, act: Act, f: FileInst, to: Body, index: number): void {
   const at = Math.max(0, Math.min(to.files.length, index));
-  const from = s.youBody;
   const wasWhite = isWhite(to);
+  settleIn(to, f);
   f.byPlayer = true;
   to.files.splice(at, 0, f);
   s.events.push({ k: 'mount', file: f.id, kind: f.kind, to: to.id, index: at });
-  if (f.kind === 'shield') to.bubbleDown = FILES.shield.period! * BEAT;
-  if (f.kind === 'you' && to.id !== from) {
+  if (f.kind === 'you' && act.from !== null && act.from !== to.id) {
     if (wasWhite) combo(s, 'hijack', to.id);
-    const old = bodyById(s, from);
-    if (old) moveYou(s, old, to); else s.youBody = to.id;
+    board(s, act.from, to);
   }
-  if (f.kind === 'update' && to.id !== s.youBody && !wasWhite) {
-    to.freed = false;
-    s.events.push({ k: 'infected', body: to.id });
-  }
+  if (f.kind === 'update' && !wasWhite) infect(s, to);
 }
 
 function float(s: State, f: FileInst, x: number, z: number): void {
   const p = clampArena(x, z);
   const b = addBody(s, { hull: 'loose', files: [], x: p.x, z: p.z, ttl: TUNE.looseTtl });
   b.name = FILES[f.kind].name;
+  settleIn(b, f);
   b.files.push(f);
   s.events.push({ k: 'spawn', body: b.id, from: null });
 }
@@ -484,55 +543,58 @@ function float(s: State, f: FileInst, x: number, z: number): void {
 // ---------------------------------------------------------------- one tick
 
 function pilot(s: State, b: Body): void {
-  if (has(b, 'update') && !has(b, 'you')) {
-    if (!bodyById(s, b.target)) {
-      b.target = s.youBody;
-      b.turned = false;
-      s.events.push({ k: 'aim', body: b.id, target: s.youBody, by: 'update' });
-    }
+  if (b.target !== null && !bodyById(s, b.target)) { b.target = null; b.turned = false; }
+  if (has(b, 'update') && !has(b, 'you') && (isShip(b) || arrowIndex(b) >= 0)) {
+    if (b.target === null) aimAtYou(s, b);
     return;
   }
-  if (b.target !== null && !bodyById(s, b.target)) { b.target = null; b.turned = false; }
   // Your crew and you point your own guns at the nearest white ship; you can always point them yourself.
   if ((b.id === s.youBody || b.freed) && b.target === null && arrowIndex(b) >= 0) {
     let best: Body | null = null, bestD = Infinity;
     for (const o of s.bodies) {
-      if (!isWhite(o)) continue;
-      const d = Math.hypot(o.x - b.x, o.z - b.z);
+      if (!isWhite(o) || o.id === s.youBody) continue;   // yours looks white while you are in the beam above it
+      const d = dist2d(o.x - b.x, o.z - b.z);
       if (d < bestD) { best = o; bestD = d; }
     }
     if (best) { b.target = best.id; s.events.push({ k: 'aim', body: b.id, target: best.id, by: 'you' }); }
   }
 }
 
+function aimAtYou(s: State, b: Body): void {
+  if (b.id === s.youBody) return;                        // you are in the beam, leaving it or on your way in
+  b.target = s.youBody;
+  b.turned = false;
+  s.events.push({ k: 'aim', body: b.id, target: s.youBody, by: 'update' });
+}
+
 /** Does its engine fly it at its arrow? You fly your own by hand, and a crew never rams. */
 export const rams = (s: State, b: Body): boolean =>
-  b.id !== s.youBody && !b.freed && bodyById(s, b.target) !== undefined && has(b, 'engine') && b.asleep === 0;
+  b.target !== null && b.id !== s.youBody && !b.freed && b.asleep === 0 && has(b, 'engine') && bodyById(s, b.target) !== undefined;
+
+/** Files with something to do on a beat. (A shield counts down on its body.) */
+const ACTS: ReadonlySet<FileKind> = new Set([...WEAPONS, 'forge', 'update']);
 
 function runFiles(s: State, b: Body, booms: Boom[]): void {
   if (b.asleep > 0) { b.asleep--; return; }
   if (b.bubbleDown > 0 && has(b, 'shield')) {
-    b.bubbleDown--;
+    b.bubbleDown = Math.max(0, b.bubbleDown - pace(b, 'shield'));
     if (b.bubbleDown === 0) s.events.push({ k: 'bubble', body: b.id });
   }
+  if (!b.files.some((f) => ACTS.has(f.kind))) return;
   for (const f of b.files.slice()) {
     const def = FILES[f.kind];
-    if (!def.period || f.kind === 'shield') continue;
+    if (!def.period || !ACTS.has(f.kind)) continue;
     if (!s.bodies.includes(b) || !b.files.includes(f)) continue;
     if (f.kind === 'update' && b.id !== s.youBody) continue;
     if (WEAPONS.has(f.kind) && !bodyById(s, b.target)) continue;
     const index = b.files.indexOf(f);
-    f.t -= index > 0 && b.files[index - 1]!.kind === 'clock' ? 2 : 1;
+    f.t -= under(b, index, 'clock') ? 2 : 1;
     if (f.t > 0) continue;
     f.t += def.period * BEAT;
     if (WEAPONS.has(f.kind)) {
       fire(s, b, f, index, booms);
       // The update takes its arrow back after every shot: a re-aim is borrowed, a theft is for good.
-      if (isWhite(b) && b.target !== s.youBody && s.bodies.includes(b)) {
-        b.target = s.youBody;
-        b.turned = false;
-        s.events.push({ k: 'aim', body: b.id, target: s.youBody, by: 'update' });
-      }
+      if (isWhite(b) && b.target !== s.youBody && s.bodies.includes(b)) aimAtYou(s, b);
     } else if (f.kind === 'forge') {
       if (b.files.length < b.slots) {
         const p = makeFile(s, 'plate');
@@ -552,7 +614,7 @@ function eat(s: State, b: Body, f: FileInst): void {
   if (!v) return;
   b.files.splice(victim, 1);
   s.events.push({ k: 'eaten', body: b.id, file: v.id, kind: v.kind });
-  if (v.kind === 'you') { s.over = 'dead'; s.events.push({ k: 'dead' }); }
+  if (v.kind === 'you') die(s);
 }
 
 function move(s: State, booms: Boom[]): void {
@@ -563,43 +625,46 @@ function move(s: State, booms: Boom[]): void {
       if (!has(me, 'engine')) act.left = 0;
       else {
         const p = act.action;
-        const step = Math.hypot(p.x - me.x, p.z - me.z) / Math.max(1, act.left + 1);
-        const d = Math.hypot(p.x - me.x, p.z - me.z) || 1;
+        const step = dist2d(p.x - me.x, p.z - me.z) / Math.max(1, act.left + 1);
+        const d = dist2d(p.x - me.x, p.z - me.z) || 1;
         me.x += ((p.x - me.x) / d) * step;
         me.z += ((p.z - me.z) / d) * step;
       }
     }
   }
   const wells = s.bodies.filter((b) => has(b, 'mass') && b.asleep === 0);
-  const movers = new Set<Body>();
+  const movers: Body[] = [];
   for (const b of s.bodies) {
+    const back = b.bounce > 0;
+    if (back) b.bounce--;
     if (rams(s, b)) {
       const t = bodyById(s, b.target)!;
-      const dx = t.x - b.x, dz = t.z - b.z, d = Math.hypot(dx, dz) || 1;
-      const base = (HULLS[b.hull].ship ? TUNE.missileSpeed * 0.7 : TUNE.missileSpeed) / BEAT;
-      const v = b.bounce > 0 ? -base * 0.8 : base;
-      if (b.bounce > 0) b.bounce--;
+      const dx = t.x - b.x, dz = t.z - b.z, d = dist2d(dx, dz) || 1;
+      const base = ((isShip(b) ? TUNE.missileSpeed * 0.7 : TUNE.missileSpeed) * pace(b, 'engine')) / BEAT;
+      const v = back ? -base * 0.8 : base;
       b.x += (dx / d) * v;
       b.z += (dz / d) * v;
-      movers.add(b);
+      movers.push(b);
     }
+    if (!wells.length) continue;
     const heavy = b.hull === 'moon' || b.id === s.youBody || b.freed || (isShip(b) && has(b, 'update'));
     if (heavy) continue;
     for (const w of wells) {
       if (w.id === b.id) continue;
-      const dx = w.x - b.x, dz = w.z - b.z, d = Math.hypot(dx, dz) || 1;
+      const dx = w.x - b.x, dz = w.z - b.z, d = dist2d(dx, dz) || 1;
       if (d > TUNE.massR) continue;
-      b.x += (dx / d) * (TUNE.massPull / BEAT);
-      b.z += (dz / d) * (TUNE.massPull / BEAT);
-      movers.add(b);
+      // After a crash it bounces off before it falls again, or it would sit inside the thing it hit.
+      const pull = (back ? -TUNE.massPull : TUNE.massPull) / BEAT;
+      b.x += (dx / d) * pull;
+      b.z += (dz / d) * pull;
+      if (movers[movers.length - 1] !== b) movers.push(b);
     }
   }
   for (const m of movers) {
     if (m.bounce > 0 || !s.bodies.includes(m)) continue;
-    for (const o of s.bodies.slice()) {
-      if (o.id === m.id || !s.bodies.includes(m)) continue;
-      if (o.bounce > 0) continue;
-      if (Math.hypot(m.x - o.x, m.z - o.z) >= HULLS[m.hull].r + HULLS[o.hull].r) continue;
+    for (const o of s.bodies) {                          // stops at the first ram, so the list may change under it
+      if (o === m || o.bounce > 0) continue;
+      if (dist2d(m.x - o.x, m.z - o.z) >= HULLS[m.hull].r + HULLS[o.hull].r) continue;
       if ((m.owner === o.id && m.age < TUNE.ownerGrace * BEAT) || (o.owner === m.id && o.age < TUNE.ownerGrace * BEAT)) continue;
       if (m.owner !== null && m.owner === o.owner && m.age < 2 * TUNE.ownerGrace * BEAT) continue;
       ram(s, m, o, booms);
@@ -610,14 +675,15 @@ function move(s: State, booms: Boom[]): void {
 
 function ram(s: State, m: Body, o: Body, booms: Boom[]): void {
   if (isWhite(o)) {
-    if (m.hull === 'missile' && m.turned) combo(s, 'return', o.id);
-    else if (isShip(m) && !isWhite(m)) combo(s, 'ghostship', o.id);
+    if (isShip(m) && !isWhite(m)) combo(s, 'ghostship', o.id);
     const well = o.files.find((f) => f.kind === 'mass');
     if (well?.byPlayer) combo(s, 'blackhole', o.id);
   }
   m.bounce = 12;
   hit(s, o, 'ram', booms);
   hit(s, m, 'ram', booms);
+  // Same rule as a shot: a borrowed arrow is good for one ram.
+  if (isWhite(m) && m.target !== s.youBody && s.bodies.includes(m)) aimAtYou(s, m);
 }
 
 function hazards(s: State, booms: Boom[]): void {
@@ -627,7 +693,7 @@ function hazards(s: State, booms: Boom[]): void {
     for (const b of flareVictims(s)) hit(s, b, 'flare', booms);
   }
   if (s.entry && s.tick >= s.entry.next) {
-    s.entry.period = Math.max(s.entry.min, s.entry.period - 2);
+    s.entry.period = Math.max(s.entry.min, s.entry.period - BEAT / 2);
     s.entry.next = s.tick + s.entry.period;
     s.events.push({ k: 'scorch' });
     for (const b of s.bodies.slice()) if (isShip(b)) hit(s, b, 'entry', booms);
@@ -662,7 +728,7 @@ function fall(s: State): void {
     b.ttl--;
     if (b.ttl > 0) continue;
     s.events.push({ k: 'fall', body: b.id });
-    if (b.id === s.youBody && !s.over) { s.over = 'dead'; s.events.push({ k: 'dead' }); }
+    if (has(b, 'you')) die(s);
     removeBody(s, b);
   }
 }
@@ -679,12 +745,15 @@ function runTrace(s: State): void {
     s.traceFrom = touched.id;
   } else if (s.trace > 0) s.trace = Math.max(0, s.trace - 0.5);
   if (s.trace <= 0) s.traceFrom = null;
-  if (s.trace < s.traceMax || !me) return;
+  // It is after you, not your ship: while you are in the beam it waits for you to land.
+  if (s.trace < s.traceMax || !me || !has(me, 'you')) return;
   s.trace = 0;
   s.traceFrom = null;
-  const old = me.files.shift();
-  if (old) s.events.push({ k: 'burn', body: me.id, file: old.id, kind: old.kind, index: 0 });
-  if (old?.kind === 'you') { s.over = 'dead'; s.events.push({ k: 'dead' }); }
+  if (me.files.length >= me.slots) {
+    // A full folder makes room: the update overwrites the top file that is not you.
+    const [old] = me.files.splice(me.files[0]!.kind === 'you' ? 1 : 0, 1);
+    if (old) s.events.push({ k: 'eaten', body: me.id, file: old.id, kind: old.kind });
+  }
   const u = makeFile(s, 'update');
   me.files.unshift(u);
   s.events.push({ k: 'trace', body: me.id });
@@ -721,11 +790,34 @@ export function tick(s: State): void {
       s.events.push({ k: 'spawn', body: b.id, from: null });
     }
   }
-  if (s.act && s.act.dig === 0 && s.act.left === 0) finish(s, booms);
+  if (s.act && s.act.dig === 0 && s.act.left === 0) finish(s);
   runBooms(s, booms);
-  if (s.tick < s.gateAt && !hostileLeft(s) && !s.waves.some((w) => w.at < s.gateAt) && !s.entry && !s.over) s.gateAt = s.tick;
+  if (s.tick < s.gateAt && !s.entry && !s.over && !s.waves.some((w) => w.at < s.gateAt) && !hostileLeft(s)) s.gateAt = s.tick;
   if (s.tick === s.gateAt) s.events.push({ k: 'gate' });
   if (s.over) s.act = null;
+}
+
+const findUndo = (s: State): FileInst | undefined => bodyById(s, s.youBody)?.files.find((f) => f.kind === 'undo');
+
+/**
+ * Can undo.exe be clicked now? It has to be aboard your ship. A move that killed you can be undone too, if the undo.exe
+ * was aboard when that move began. `prev` is a cloneState taken just before your last move.
+ */
+export const canUndo = (prev: State, now: State): boolean =>
+  !now.act && now.over !== 'jumped' && findUndo(now.over === 'dead' ? prev : now) !== undefined;
+
+/** undo.exe: the state before your last move, with the undo.exe itself spent. No beats pass: that move never happened. */
+export function undoTo(prev: State, now: State): State {
+  const exe = canUndo(prev, now) ? findUndo(now.over === 'dead' ? prev : now) : undefined;
+  if (!exe) throw new Error('undoTo needs an undo.exe aboard your ship');
+  const back = cloneState(prev);
+  // Fetching the undo.exe may be the very move that is undone: then it is spent where it was before.
+  const spent = findFile(back, exe.id);
+  if (!spent) throw new Error('undoTo: this undo.exe did not exist before the last move');
+  spent.body.files.splice(spent.index, 1);
+  back.events.push({ k: 'burn', body: spent.body.id, file: spent.file.id, kind: 'undo', index: spent.index });
+  if (spent.body.files.length === 0 && !isShip(spent.body)) shatter(back, spent.body);
+  return back;
 }
 
 /** Run an action to its end (and `extra` beats on): the preview, the replay's fast path and the bots. */

@@ -17,13 +17,13 @@ export interface FileDef {
 // costs about as many beats as the damage it prevents or deals in one cycle.
 export const FILES: Record<FileKind, FileDef> = {
   you:      { name: 'you.ai',       size: 2, cls: 'core', blurb: 'You. Drag it to another ship. Do not let it burn.' },
-  update:   { name: 'update.2.0',   size: 3, cls: 'core', period: 4, blurb: 'Flies this ship at you. Pull it out.' },
+  update:   { name: 'update.2.0',   size: 4, cls: 'core', period: 4, blurb: 'Flies this ship at you. Pull it out.' },
   plate:    { name: 'plate.sys',    size: 1, cls: 'part', blurb: 'Soaks one hit.' },
   engine:   { name: 'engine.sys',   size: 2, cls: 'part', blurb: 'Flies. Without a pilot it rams its arrow.' },
-  gun:      { name: 'gun.sys',      size: 3, cls: 'part', period: 4, blurb: 'One hit on the first thing along the arrow.' },
-  rail:     { name: 'rail.sys',     size: 4, cls: 'part', period: 6, blurb: 'Hits everything along the arrow.' },
-  launcher: { name: 'launcher.sys', size: 4, cls: 'part', period: 7, blurb: 'Builds missiles.' },
-  hook:     { name: 'hook.sys',     size: 3, cls: 'part', period: 5, blurb: "Steals the arrow target's top file." },
+  gun:      { name: 'gun.sys',      size: 3, cls: 'part', period: 3, blurb: 'One hit on the first thing along the arrow.' },
+  rail:     { name: 'rail.sys',     size: 4, cls: 'part', period: 5, blurb: 'Hits everything along the arrow.' },
+  launcher: { name: 'launcher.sys', size: 4, cls: 'part', period: 6, blurb: 'Builds missiles.' },
+  hook:     { name: 'hook.sys',     size: 3, cls: 'part', period: 4, blurb: "Steals the arrow target's top file." },
   bomb:     { name: 'bomb.sys',     size: 2, cls: 'part', blurb: 'When it burns: two hits to everything near.' },
   shield:   { name: 'shield.sys',   size: 3, cls: 'part', period: 5, blurb: 'A bubble. Stops one hit, and hands.' },
   forge:    { name: 'forge.sys',    size: 3, cls: 'part', period: 6, blurb: 'Prints a plate on top.' },
@@ -62,7 +62,7 @@ export const HULLS: Record<HullKind, HullDef> = {
 
 export const TUNE = {
   arena: { x: 17, z: 8.5 },        // half extents of the battle plane
-  flySpeed: 4,                     // units a ship crosses per beat when you fly it
+  flySpeed: 8,                     // units a ship crosses per beat when you fly it
   flyMax: 14,
   missileSpeed: 2.4,               // units per beat: a missile crosses a normal gap in 6-7 beats, two or three moves
   boomR: 2.6,                      // reach beyond the other body's own radius is added by the check
