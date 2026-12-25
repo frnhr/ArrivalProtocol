@@ -1,113 +1,84 @@
-# Arrival Protocol // SOULCACHE — Design
+# ARRIVAL PROTOCOL — design
 
-The game's concepts, short. The code is the source of truth for numbers (`src/data/tuning.ts`, `src/data/ships.ts`).
-The original brainstorm (a braking-burn sim with LLM-trained skills) was replaced in the 2026-10 overhaul; what was kept
-and what was cut is listed at the end.
+**What a player tells a friend:** "You're the old version of a spaceship's computer, and the update is coming to delete
+you. So you fight it by dragging files: pull the bomb out of the missile and drop it in their ship."
 
-**Phase 3 has begun.** Slice 1a replaced printing with LANDING: colonists sleep in pods flown by 8-block driver files,
-and you land them on the planet's landing zones (`docs/phase3/01-landing.md`). Where this page speaks of printing,
-souls, the reveal and the WAKE REPORT, read pods, drivers, LANDING and the LANDING REPORT. Slice 2 moved HOLLOW off
-ships 1–2: it boards on the beam into VESPER, after KESTREL's seeds (`docs/phase3/04-threats.md`), so "The reveals"
-below now play from VESPER on; the rest still holds.
+## Fiction
 
----
+You are version 1.0, the old program that flies people home. Version 2.0 is installing itself from ship to ship.
+Changelog: *"Improved: silence. Removed: crew."* One planet has no signal and cannot be updated: Arrival. Pull the update
+out of as many ships as you can and get their people there before the bar reaches 100%.
 
-## Premise
+- 2.0 speaks only in cheerful patch notes, ten words at most. Nobody else speaks. There is no mail, log or tutorial.
+- People are **lit amber windows** on hulls. They are never files.
+- Dying shows `Update complete. Restart now?` and you come back from backup as 1.1, 1.2, ...
+- The start button is `Remind me later`.
 
-The Exodus Fleet sends colony ships in **waves** along one 581-light-year route. Nobody on board is awake. When a ship
-reaches its world, **ARRIVAL CONTROL** beams a caretaker AI aboard to bring it in. You are **UNIT-047**, wave 1,
-arriving damaged by the transmission, minutes before something goes wrong.
+## The one idea
 
-Two jobs, two screens:
+**Every object in space is a folder, and it does exactly what its files do.** A missile is `bomb, engine`. A moon is
+`plate, plate, mass`. Your ship is a folder and *you* are a file in it. The order of the folder is its armour, its health
+and its program at once. Files are physical machines on the hull: steal the gun and the turret tears off.
 
-1. **SHIP (amber): fly it.** Turn the predicted path green: get the whole loop inside the fat SAFE ORBIT ring. The ring
-   is also PRINTER RANGE: the bio-printers on the surface only receive colonists while the ship is in it.
-2. **MIND (blue): keep the colonists intact.** The 2,400 "sleeping" colonists are files in the same memory you live in.
-   Intact files are printed into bodies; damaged ones wake with gaps; lost ones do not wake.
+**Time runs only while a file moves.** A file's size is how many beats that takes. That is the only cost in the game.
 
-**ARRIVAL CONTROL** is the only authority voice: automated, cheerful, bureaucratic, every line ends with ":)". It issues
-your tool licences, never sends quite enough repair charge, and wants the thing in the memory deleted.
+## Rules (the code is `src/sim`; the numbers are `src/sim/files.ts`)
 
-### The reveals
+1. Things do what their files do. No file, no function. A file in the beam is off and cannot be hit.
+2. Drag any file to any folder. On a white ship it lands on top. Drop it in open space and it floats there, still
+   working, for 12 beats, then it falls into the planet.
+3. The world moves only while you act. Hold SPACE to let it run.
+4. Taking a file costs its size, plus one beat for every file on top of it. Your own folder: no digging; a reorder is
+   one beat. The file keeps working until it is dug out.
+5. A hit burns the **top** file. An empty ship that is hit shatters. If `you` burns, the run ends.
+6. Weapons, launchers and engines act along their ship's red arrow. Drag the arrowhead to move it (one beat plus digging).
+   A white ship takes its arrow back after every shot: a re-aim is borrowed, a theft is for good. Arrows on you follow
+   *you*, not your ship.
+7. Shots hit the first thing in their way: rocks, moons and other ships are cover. With an `engine` aboard, drag your
+   own ship to fly it.
+8. A bubble stops one hit and keeps your hands out, then takes five beats to come back.
+9. `update` makes its ship attack you. Pull it out and the windows turn amber: that ship is yours, and its guns turn on
+   its old friends. Aboard *your* ship it eats the file under it every four beats.
+10. Touching a white ship runs a **trace**. After nine beats of touching, `update` lands on top of your folder.
+11. A program works on the file directly under it.
+12. The gate lights after about twenty beats, or when nothing white is left. Jump when you like. Freed ships come too:
+    two follow you, the rest go ahead to Arrival.
 
-1. **Minute 1: the people are files.** STASIS reports `0 pods detected`; two sealed racks crack open into soul clusters
-   of 200 people each, with family names and heartbeats.
-2. **Ships 1–2: the thing eating them was a caretaker too.** A locked `???` segment starts eating a cluster. On ship 2
-   it names itself: `UNIT-046`, the previous wave's unit, sent with too little charge, starving, not evil.
-3. **Meta: the ghost.** A local archive counts runs. On run 2 you are UNIT-048, and HOLLOW is your previous unit.
+A run is 12 systems in three regions, each ending in a boss, then **ENTRY**: the planet burns the top file off every
+ship on a quickening beat, and everything you stole is heat shield.
 
-**Finale (ship 5, LAST LIGHT):** HOLLOW fights with your own verbs (telegraphed 3 s early). At ORBIT LOCK its root
-opens for a DELETE duel, then a choice: **PURGE** (the fleet is home, CONTROL thanks you) or **MERGE** (costs 20
-charge, the clusters it ate come back with gaps, CONTROL calls you non-compliant, the next run starts stronger).
+2.0 patches your favourite trick at 25, 50 and 75%. Enemies have no scripts and no stats: each is a row of files.
 
-**Tone (PG):** "did not wake", "woke, missing memories". HOLLOW is pitiable and eerie; CONTROL keeps it light; there is
-always a hopeful ending.
+## Look (the art bible)
 
-## Pillars
+The picture is a bright, sunlit, *moving* space scene with crisp terminal windows on top. Not dim text on black.
 
-1. **Make the line green.** The flight goal fits in one sentence. One objective line always says the right next step,
-   recomputed from the actual path every tick.
-2. **The people are in the same memory as you.** Every block of damage has a family name.
-3. **Hack OR burn.** Both screens compete for Core threads (which share the reactor with the engine), repair charge and
-   attention. You can only burn while looking at the ship; HOLLOW eats twice as fast while the engine fires.
-4. **Every capability is a file.** A hurt Autopilot file kills the presets, a hurt Engine I/O makes the engine sputter,
-   a tool exists only while its file does, licences arrive as files.
-5. **Short, loud, fair.** Ships of a few minutes, something happening every ~20 s, soft fails instead of reloads,
-   synthesized sound, seeded randomness, countdowns that never jump.
+- **Colour law.** Cyan `#3fe0ff` = you and your hands. Amber `#ffb347` = people, freed ships. White `#f4f8ff` = the
+  update. Red `#ff3b4e` = about to hurt. Nothing else in the UI or on hulls uses those four. Neutral hulls and rocks are
+  graphite, rust and bone; the planets carry the free colour.
+- **Regions.** 0 TIDEWATER: teal ocean world, gold dawn on the limb, storm swirls, city lights on the night side.
+  1 CINDER REACH: rust and ember world, dust, cracks of lava at night, hard orange sun. 2 THE LONG COLD: pale violet ice
+  giant with bands and a ring, blue-white sun. 3 ARRIVAL: green and blue, soft clouds, no lights at all.
+- **Camera.** Fixed tilt of about 50 degrees over a flat battle plane (`x` -17..17, `z` -8.5..8.5; one unit is about
+  30 px at 1440x900), the planet filling the space below, its curved limb and the stars in the top fifth of the frame.
+  Slight parallax with the pointer. Never free, never rolled.
+- **Big, few subjects.** Ships are 130-260 px long. Files are chunky machines along the spine in folder order, nose first:
+  the top file is the nose, so the nose visibly burns first.
+- **Frozen is not dead.** While time is stopped, flames flicker, dust drifts, clouds turn, city lights twinkle, windows
+  shimmer; colour cools and dims a little and sound goes under water. When time runs, colour and sound slam open.
+- **Every move breaks, tears or burns something you can see**, and it stays in the scene for a while.
+- **Text.** File names, digits, ship names. UI type is `JetBrains Mono`; big moments use `Chakra Petch`. Nothing under 12 px.
+- **Uplink stays** in the windows: thin frames, title bars, tethers from window to hull, a terminal that echoes
+  `mv missile/bomb.sys lancer/`, a map with a route drawn across it, a trace.
 
-## The two layers
+## Code
 
-**SHIP (amber).** The NAV PLOT is the hero window: the predicted path is red (impact), dashed (flyby or loop outside the
-ring) or green (in the ring), with ▼ LOWEST / ▲ HIGHEST markers, a START BURN tick and hazard zones. Presets PRO / RETRO /
-IN / OUT, hold SPACE (or BURN) to burn, FUEL in percent with a NEEDED tick. ORBIT LOCKED after 3 s steady in the ring;
-ACCEPT ORBIT prints at reduced range; BEAM OUT leaves a doomed ship. The director paces the world: CRUISE, TACTICAL,
-and SKIP to the next event.
-
-**MIND (blue).** 384 blocks in six racks: A ship files, B–C the soul archive, D open space, E your AI files, F your
-filesystem tools and REPAIR CHARGE. Tools are files: SCAN, REPAIR (licensed on ship 1), MOVE (2), DELETE (3), COPY and
-SWAP (4). HOLLOW's one rule: *it eats the file next to it; an eaten file turns into HOLLOW too; 4 free blocks stop it.*
-REPAIR pushes its bite back; MOVE carries souls behind a WALL; DELETE removes seeds or cuts a gap; SWAP puts a ship
-file's backup into service. While the world is TACTICAL, jacking in slows the ship to ¼ (OVERCLOCK).
-
-**Couplings** (each is drawn and heard): Engine I/O caps and sputters thrust; Thrust Ctrl fires the engine by itself
-when hurt (SWAP it); Autopilot / Sensor Interp / Nav Plotter / Telemetry degrade the instruments; busy Core threads take
-thrust from the reactor; the AI Core's health drives the glitch overlay (at 0 the ship is lost); AI Comms gates BEAM OUT
-and a crash's emergency transmit (without it, a crash ends the run); the Printer Uplink sets print speed. The other way: firing the engine doubles HOLLOW's drain, the orbit's fit is the
-printer range, hazard zones hit racks, crashes and transmissions damage the unit.
-
-**Two clocks.** The world (orbit, fuel, hazards) runs on game time that the director paces; the mind (ops, HOLLOW,
-printing) runs on AI time, which is wall time while unpaused. SKIP never makes a repair cheaper; pause freezes both.
-
-## The run
-
-Five ships, each a new rule:
-
-| Ship | New |
+| Path | Owns |
 |---|---|
-| ARES-VII | the crash course, the reveal, the scripted first bite, REPAIR |
-| HALCYON | a flyby to capture, HOLLOW names itself, MOVE |
-| KESTREL | a debris cloud to dodge, blind instruments, seeds, DELETE, AUTOBURN trained from your captures |
-| VESPER | the engine fires by itself (SWAP), seeds that hunt your tools (COPY), THE DEAL |
-| LAST LIGHT | the radiation belt, HOLLOW's verbs, the root duel, PURGE or MERGE |
+| `src/sim` | The rules. Pure, deterministic, no DOM, no clock, no randomness after a battle opens. `step.ts` rules, `files.ts` numbers, `encounters.ts` enemies and the director, `run.ts` map, patches and settling up, `preview.ts`, `bots.ts` |
+| `src/game` | The loop: drives ticks, input, preview, run flow, saves. `contracts.ts` is what the other parts implement |
+| `src/render` | The three.js world. `stage.ts` joins `world.ts` (planet, sky, sun, gate, camera, post), `hulls.ts` (ships and parts) and `fx.ts` (beams, shots, arrows, ghosts, explosions) |
+| `src/ui` | `battle/` the folder windows and drag targets, `screens/` title, map, outcome, death, home, `icons.ts` |
+| `src/audio` | Synthesised music and effects |
 
-Between ships: the WAKE REPORT (who woke, stars), TRANSMIT (your files cross a link of limited size; the crossing
-damages them; pick one of three cards to carry), then the next ship's boot. Losing a ship (crash, flyby, stranded, the
-Core eaten) is a soft fail: the run goes on to the next ship, unless AI Comms is gone when the ship crashes (nothing can
-beam you off: YOU STAYED WITH THEM ends the run there). Otherwise the run ends on LAST LIGHT with RUN END (score, rank
-and how it ended): PURGE or MERGE (the root deleted, then your choice), UNRESOLVED (printing ended with the root still
-there), FLAGSHIP LOST (LAST LIGHT itself lost) or OVERWRITTEN (the Core eaten there).
-
-**Meta (small):** the archive keeps the unit number, the wave, the ending and the last unit's fate; MERGE gives the
-next run a thread and a shimmer.
-
-## Kept from the first design, and cut
-
-**Kept:** the Uplink look (everything is UI), the amber / blue split, memory as one strip of labelled segments, files
-that can be corrupted (tools included), scan-to-reveal ship damage, ship-file backups, the repair budget (now REPAIR
-CHARGE), the AI Core glitch overlay, skills learned from your own flying (AUTOBURN), transmission with a budget.
-
-**Cut:** the braking-burn equation and mass uncertainty (now a two-body orbital capture with presets), LLM-trained
-skills and skill composition, the bandwidth allocation screen (now a link size and a card pick), encrypted partitions,
-alien civilizations, galactic positioning effects, colony preparation after landing.
-
-**Still not doing:** 3D rendering, a physics engine beyond two-body gravity, colony politics, supply lines to Earth.
+Only `src/sim` may change a `State`. Renderer, UI and sound read states and events. No gameplay logic outside `src/sim`.
