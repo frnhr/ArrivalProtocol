@@ -1,13 +1,15 @@
 import { BEAT } from '../sim/files';
 import { preview, type Preview } from '../sim/preview';
 import { bodyById, canUndo, check, cloneState, findFile, has, isWhite, start, tick, undoTo, type Refusal } from '../sim/step';
-import type { Action, Event, State } from '../sim/types';
+import type { Action, Body, Event, State } from '../sim/types';
 import type { Frame, Hand, Hint, Sound, Stage } from './contracts';
 import type { BattleHud } from '../ui/battle';
 
 /** Real seconds a beat lasts. Long enough to watch a part fly, short enough that a five-beat move is still under 3 s. */
 const BEAT_SEC = 0.56;
 const TICK_SEC = BEAT_SEC / BEAT;
+/** How much faster time runs while the key stays down and nothing asks for a decision, and the seconds it takes to get there. */
+const HASTE = 2.5, HASTE_IN = 0.3;
 /** A press this short and this still is a click, not a drag. */
 const CLICK_MS = 260, CLICK_PX = 7;
 /** Seconds a fresh press of SPACE only shows what waiting does, before time runs: longer when it costs you a file. */
@@ -94,6 +96,19 @@ function sameAction(a: Action, b: Action): boolean {
   }
 }
 
+/**
+ * Is waiting on a mere formality? Nothing of yours or of a ship you freed is about to be hit, and nobody arrives or dies as
+ * far as the forecast sees. Good news slows time down only for the beat it happens in.
+ */
+function uneventful(s: State, p: Preview): boolean {
+  const ours = (b: Body | undefined): boolean => b !== undefined && (b.freed || b.id === s.youBody);
+  return !p.dead
+    && ![...p.burns.keys(), ...p.takes.keys()].some((id) => ours(findFile(s, id)?.body))
+    && ![...p.deaths.keys()].some((id) => ours(bodyById(s, id)))
+    && !p.events.some(({ at, event: { k } }) =>
+      k === 'wave' || k === 'trace' || k === 'flare' || k === 'lost' || (k === 'freed' || k === 'gate') && at <= BEAT);
+}
+
 /** One battle, from the first picture to the jump: owns the clock, the hand and the queue. */
 export function runBattle(opening: State, deps: BattleDeps): Battle {
   const { stage, ui, sound, resume } = deps;
@@ -121,6 +136,8 @@ export function runBattle(opening: State, deps: BattleDeps): Battle {
   let ready = script !== null;                           // the ship has dropped out of the jump and the windows are up
   let idleFor = 0, hinted = false, hintAt = deps.hint?.after ?? 0;
   let acc = 0, last = performance.now(), failures = 0;
+  let waitedAt = -1;                                     // view.time at which the last beat of waiting ended
+  let hasty = false, haste = 1;                          // time may hurry; and how much it does by now
   let shown: Preview | null = null, shownTick = -1;
   let finish!: (m: Moment) => void, fail!: (error: unknown) => void;
   const done = new Promise<Moment>((resolve, reject) => { finish = resolve; fail = reject; });
@@ -156,6 +173,9 @@ export function runBattle(opening: State, deps: BattleDeps): Battle {
     const snapshot = cloneState(state);
     if (!start(state, a)) return false;
     acc = 0;
+    // A beat that begins in the very frame the last one ended in: the key, or the button on the clock, is still down.
+    hasty = !script && a.type === 'wait' && waitedAt === view.time && uneventful(snapshot, preview(snapshot, a));
+    if (!hasty) haste = 1;
     if (!script) {
       if (a.type !== 'wait') undoState = snapshot;
       actions?.push(a);
@@ -414,11 +434,13 @@ export function runBattle(opening: State, deps: BattleDeps): Battle {
   // ------------------------------------------------------------ the frame
 
   function advance(dt: number): void {
-    acc += dt;
+    if (hasty) haste = Math.min(HASTE, haste + (HASTE - 1) * dt / HASTE_IN);
+    acc += dt * haste;
     while (state.act && acc >= TICK_SEC) {
       acc -= TICK_SEC;
-      const before = cloneState(state);
+      const before = cloneState(state), waiting = state.act.action.type === 'wait';
       tick(state);
+      if (waiting && !state.act) waitedAt = view.time;
       flush(before);
       if (!state.act) rested();
     }

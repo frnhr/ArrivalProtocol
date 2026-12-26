@@ -1,3 +1,4 @@
+import type { BossId, NodeKind } from '../sim/encounters';
 import { FILES, HULLS } from '../sim/files';
 import { BASE_UNLOCKED, STARTS, UNLOCKABLE, type Run } from '../sim/run';
 import type { ComboId, FileKind, State } from '../sim/types';
@@ -107,13 +108,25 @@ function isShip(v: unknown): boolean {
   return isObject(v) && isHull(v['hull']) && isText(v['name']) && isList(v['files'], isFile) && isNumber(v['crew']);
 }
 
+// Records, so that a new kind of system or boss cannot be forgotten here.
+const KINDS: Record<NodeKind, true> = { fight: true, swarm: true, low: true, flare: true, derelict: true, boss: true, entry: true };
+const BOSSES: Record<BossId, true> = { carrier: true, foundry: true, server: true };
+function isSpec(v: unknown): boolean {
+  return isObject(v) && isText(v['kind']) && Object.hasOwn(KINDS, v['kind']) && isNumber(v['level']) && isNumber(v['seed'])
+    && (v['kind'] !== 'boss' || isText(v['boss']) && Object.hasOwn(BOSSES, v['boss']));
+}
+/** Your ship, and at most the two that follow: there are no berths for more. */
+const isFleet = (v: unknown): boolean =>
+  Array.isArray(v) && v.length > 0 && v.length <= 3 && v.every(isShip) && (v[0] as { files: unknown[] }).files.includes('you');
+
+/** Strict about all that the next map and battle are built from: a run that passes but cannot open leaves only a loop back to the title. */
 function isRun(v: unknown): v is Run {
   if (!isObject(v)) return false;
-  const { nodes, fleet, at, done } = v;
+  const { nodes, at, done } = v;
   return Array.isArray(nodes) && nodes.length > 0
-    && nodes.every((n, i) => isObject(n) && n['id'] === i && isNumber(n['col']) && isObject(n['spec']) && isNumber(n['spec']['seed']) && isList(n['next'], isNumber))
-    && Array.isArray(fleet) && fleet.length > 0 && fleet.every(isShip) && (fleet[0] as { files: unknown[] }).files.includes('you')
-    && Array.isArray(v['scouted']) && v['scouted'].every(isShip)
+    && nodes.every((n, i) => isObject(n) && n['id'] === i && isNumber(n['col']) && isSpec(n['spec'])
+      && isList(n['next'], isNumber) && n['next'].every((id) => nodes[id] !== undefined))
+    && isFleet(v['fleet']) && isFleet(v['scouted'])
     && (at === null || isNumber(at) && nodes[at] !== undefined)
     && (['seed', 'safe', 'install', 'beats', 'battles', 'beta', 'lost', 'seconds'] as const).every((k) => isNumber(v[k]))
     && isText(v['version']) && isList(v['visited'], isNumber) && Array.isArray(v['patches']) && isObject(v['combos']) && isList(v['unlocked'], isFile)
