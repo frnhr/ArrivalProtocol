@@ -8,6 +8,8 @@ export interface Placed {
   w: number; h: number;
   spot: number;                                          // chosen candidate, -1 = none yet
   x: number; y: number;                                  // where the window should go
+  /** Its machines on screen. No window should lie on them: they are what hands reach for. */
+  parts: readonly { x: number; y: number }[];
 }
 
 /** `weight`: how much it hurts to cover it. 1 = an enemy ship. */
@@ -17,13 +19,16 @@ interface Candidate { side: number; align: number; far: number }   // side: 1 ri
 
 const CANDIDATES: Candidate[] = [];
 for (const far of [0, 24, 54, 90, 140, 210]) {
-  for (const side of [1, -1]) for (const align of [0.5, 0.2, 0.8, -0.05, 1.05]) CANDIDATES.push({ side, align, far });
+  for (const side of [1, -1]) for (const align of [0.5, 0.2, 0.8, -0.05, 1.05, -0.4, 1.4]) CANDIDATES.push({ side, align, far });
   if (far < 140) for (const side of [-2, 2]) for (const align of [0.5, 0.1, 0.9]) CANDIDATES.push({ side, align, far });
 }
 
 const GAP = 12;                                          // between hull and window
 const LONG = 1.4;                                        // a hull is longer than its collision circle, mostly sideways
 const MARGIN = 7;                                        // between two windows
+/** Costs, in pixels of distance. */
+const ON_HEAD = 300, ON_PART = 250;
+const PART_ROOM = 6;                                     // around the middle of a machine
 
 const overlap = (a: Box, b: Box, pad: number): number =>
   Math.max(0, Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x) + pad)
@@ -98,7 +103,10 @@ export function layout(items: readonly Placed[], hulls: readonly Circle[], heads
           const c1 = covers(b, h, 2);
           if (c1 > 0) cost += h.weight * (70 + c1 * 320);
         }
-        for (const h of heads) if (covers(b, h, 4) > 0) cost += 60 * h.weight;
+        for (const h of heads) if (covers(b, h, 4) > 0) cost += ON_HEAD * h.weight;
+        for (const o of items) for (const m of o.parts) {
+          if (m.x > b.x - PART_ROOM && m.x < b.x + b.w + PART_ROOM && m.y > b.y - PART_ROOM && m.y < b.y + b.h + PART_ROOM) cost += ON_PART;
+        }
         if (cost < bestCost) { bestCost = cost; best = i; }
       }
       if (best !== p.spot) { p.spot = best; moved = true; }

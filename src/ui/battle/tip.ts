@@ -1,8 +1,8 @@
 import { div } from './dom';
 import type { Box, Circle } from './layout';
 
-/** What a thing on screen is, in at most ten words, and the key that does the same. */
-export interface Tip { title: string; text: string; key?: string }
+/** What a thing on screen is, in at most ten words, and the key that does the same. `more`: what is special about this one. */
+export interface Tip { title: string; text: string; key?: string; more?: string }
 
 const WIDTH = 218;                                       // same as in the stylesheet
 const GAP = 12;
@@ -27,7 +27,7 @@ export class TipView {
   hide(): void { this.el.classList.remove('on'); }
 
   private fill(tip: Tip): void {
-    const key = `${tip.title}|${tip.text}|${tip.key ?? ''}`;
+    const key = `${tip.title}|${tip.text}|${tip.key ?? ''}|${tip.more ?? ''}`;
     if (key !== this.shown) {
       this.shown = key;
       const head = document.createElement('b');
@@ -35,6 +35,7 @@ export class TipView {
       this.el.replaceChildren(head);
       if (tip.key) { const cap = document.createElement('kbd'); cap.textContent = tip.key; head.append(cap); }
       if (tip.text) this.el.append(tip.text);
+      if (tip.more) div('bt-tip-more', this.el, tip.more);
       this.height = this.el.offsetHeight;                // once per text
     }
     this.el.classList.add('on');

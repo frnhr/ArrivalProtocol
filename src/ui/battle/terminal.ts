@@ -1,18 +1,21 @@
 import { isWhite } from '../../sim/step';
 import type { Action, State } from '../../sim/types';
 import { commandText, completeCommand, parseCommand } from './commands';
-import { div, kick, setText } from './dom';
+import { button, div, kick, setText } from './dom';
+import type { Zone } from './tip';
 
 const LETTERS_PER_SECOND = 85;
 const IDLE_AFTER = 3.5;
 
-/** Two lines of shell: what you just did, as a command, and with the backtick key a line to type your own. */
+/** Two lines of shell: what you just did, as a command, and with the slash or backtick key a line to type your own. */
 export class Terminal {
   onCommand: ((a: Action) => void) | null = null;
   readonly el: HTMLDivElement;
+  readonly zone: Zone;
   private readonly older: HTMLDivElement;
   private readonly line: HTMLDivElement;
   private readonly text: HTMLSpanElement;
+  private readonly key: HTMLButtonElement;
   private readonly prompt: HTMLElement;
   private readonly next: HTMLDivElement;
   private readonly entry: HTMLDivElement;
@@ -34,6 +37,11 @@ export class Terminal {
     this.prompt.textContent = '$ ';
     this.text = document.createElement('span');
     this.line.append(this.prompt, this.text);
+    this.key = button('bt-term-key', this.line);
+    this.key.innerHTML = '<kbd>/</kbd>';
+    this.key.setAttribute('aria-label', 'Type a command');
+    this.key.addEventListener('click', () => this.show(true));
+    this.zone = { press: true, el: this.key, box: { x: 0, y: 0, w: 0, h: 0 }, tip: () => ({ title: 'TERMINAL', text: 'Type your orders. TAB finishes a word.', key: '/' }) };
     this.next = div('bt-term-next', this.el);
     this.entry = div('bt-term-entry', this.el);
     this.entry.innerHTML = '<b>$</b> ';
@@ -68,6 +76,9 @@ export class Terminal {
     setText(this.next, a && this.state ? commandText(a, this.state) : '');
     this.el.classList.toggle('queued', this.waiting);
   }
+
+  /** The very first battle has enough to look at. */
+  hideKey(on: boolean): void { this.key.hidden = on; }
 
   setState(s: State): void { this.state = s; }
 
@@ -110,7 +121,7 @@ export class Terminal {
   private onKey(e: KeyboardEvent): void {
     e.stopPropagation();                                 // the battle must not hear letters typed here
     const s = this.state;
-    if (e.key === '`' || e.key === 'Escape') { e.preventDefault(); this.show(false); return; }
+    if (e.code === 'Backquote' || e.key === '`' || e.key === 'Escape') { e.preventDefault(); this.show(false); return; }
     if (!s) return;
     if (e.key === 'Tab') {
       e.preventDefault();

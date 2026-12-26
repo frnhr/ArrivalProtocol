@@ -120,13 +120,19 @@ export class HandView {
   }
 }
 
+/** One more thing the hand can show, and the interface itself offers it: turning a ship's arrow on another ship. */
+export interface ArrowHint { arrow: number; to: number }
+const ARROW = '<svg viewBox="0 0 28 28" width="42" height="42"><path fill="#ff3b4e" stroke="#04121c" stroke-width="1.5" stroke-linejoin="round" d="M27 14L7 3.5l5 10.5-5 10.5z"/></svg>';
+
 /** A hint: your own hand, in outline, does it once and again, and says nothing. */
 export class Demo {
-  hint: Hint | null = null;
+  hint: Hint | ArrowHint | null = null;
   private readonly card: HTMLDivElement;
   private readonly hand: HTMLDivElement;
   private readonly ring: HTMLDivElement;
   private clock = 0;
+  private readonly a: Box = { x: 0, y: 0, w: 0, h: 0 };
+  private readonly b: Box = { x: 0, y: 0, w: 0, h: 0 };
 
   constructor(parent: Element) {
     this.card = div('bt-demo', parent);
@@ -136,14 +142,17 @@ export class Demo {
     this.hand.innerHTML = handSvg('open') + handSvg('hold') + handSvg('tap');
   }
 
-  start(hint: Hint, file: FileInst | null): void {
+  start(hint: Hint | ArrowHint, file: FileInst | null): void {
     const now = this.hint;
-    if (now === hint || (now && now !== 'gate' && hint !== 'gate' && now.file === hint.file && now.to === hint.to)) return;
+    if (now === hint || (now && now !== 'gate' && hint !== 'gate' && 'file' in now && 'file' in hint && now.file === hint.file && now.to === hint.to)) return;
     this.stop();
     this.hint = hint;
     this.clock = 0;
     this.card.replaceChildren();
     if (file) this.card.append(new Tile(file).el);
+    const arrow = hint !== 'gate' && 'arrow' in hint;
+    this.card.classList.toggle('arrow', arrow);
+    if (arrow) this.card.innerHTML = ARROW;
   }
 
   stop(): void {
@@ -172,6 +181,14 @@ export class Demo {
     this.card.style.opacity = holding ? (alpha * 0.92).toFixed(2) : '0';
     this.card.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px) rotate(-2deg)`;
     this.pose(holding ? 'hold' : 'open', x + 18 + reach * 54, y + 8 + reach * 64, alpha);
+  }
+
+  /** An arrowhead, from where it is to the ship it should point at. */
+  pull(dt: number, from: { x: number; y: number }, to: { x: number; y: number }): void {
+    this.a.x = from.x - 21; this.a.y = from.y - 21;
+    this.b.x = to.x - 21; this.b.y = to.y - 21;
+    this.drag(dt, this.a, this.b);
+    (this.card.firstElementChild as SVGElement).style.transform = `rotate(${Math.atan2(to.y - from.y, to.x - from.x).toFixed(2)}rad)`;
   }
 
   /** One finger on the middle of `on`. */

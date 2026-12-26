@@ -24,9 +24,14 @@ const TINY: ReadonlySet<HullKind> = new Set(['drone', 'missile', 'rock', 'loose'
 /** Nobody flies it, nobody is aboard: worth a word, not a window. */
 const derelict = (b: Body): boolean => isShip(b) && b.hull !== 'station' && !b.freed && b.crew === 0 && !isWhite(b);
 
+/** Below this a fight with company has no room for everybody's list, and a friend's is the one you do not read. On the way
+ *  down there never is: the rubble falls where the lists would hang. */
+const ROOMY = { width: 1280, height: 760 };
+
 export function formOf(s: State, b: Body, view: View): Form {
   if (b.id === s.youBody) return 'mine';
   if (TINY.has(b.hull) || view.compact) return 'mini';
+  if (b.freed && !view.first && (s.entry !== null || view.width < ROOMY.width || view.height < ROOMY.height)) return 'mini';
   return derelict(b) && !view.first ? 'slim' : 'full';
 }
 
@@ -51,6 +56,9 @@ const TAB_ROOM = 24, FOOT_ROOM = 6;
 /** On a small screen an open window leaves the right edge to the buttons and the clock. */
 const BUTTONS = 86;
 
+/** The size of that counter, as the stylesheet draws it. */
+const FALL = { w: 36, h: 17 };
+
 const JOLTS = ['thunk', 'shake', 'quake'] as const;
 const VEILS = ['popped', 'wiped', 'infected'] as const;
 type Jolt = typeof JOLTS[number];
@@ -65,6 +73,7 @@ export class FolderWindow implements Placed {
   readonly tiles = new Map<number, Tile>();
   // Placed: what the layout reads and writes. It places the closed window; an open one is a guest over the others.
   ax = 0; ay = 0; ar = 0; w = 0; h = 0; spot = -1; x = 0; y = 0;
+  parts: readonly { x: number; y: number }[] = [];
   /** Where it is drawn: chases x, y. */
   sx = NaN; sy = NaN;
   /** Drawn large under the pointer. */
@@ -90,6 +99,8 @@ export class FolderWindow implements Placed {
   private files = -1;
   private slots = 0;
   private insertRow = -1;
+  private falling = false;
+  private dies = false;
 
   constructor(readonly id: number, readonly form: Form, private readonly view: View, parent: Element) {
     this.el = div(`bt-win ${form}`, parent);
@@ -134,6 +145,8 @@ export class FolderWindow implements Placed {
     setText(this.crewCount, String(b.crew));
     // A hull that is going to fall says so; a missile's own long fuse is nobody's business.
     const falling = b.ttl !== null && b.ttl <= (b.hull === 'missile' ? 4 : 14) * BEAT;
+    this.falling = falling;
+    this.dies = deathAt !== undefined;
     on.toggle('falling', falling);
     if (falling) setText(this.ttl, String(Math.ceil(b.ttl! / BEAT)));
     this.ttl.classList.toggle('soon', falling && b.ttl! <= 3 * BEAT);
@@ -257,6 +270,21 @@ export class FolderWindow implements Placed {
   private rowTop(row: number): number {
     const { tab, pad, row: height, hollow } = this.size;
     return tab + pad + Math.min(row, this.files) * height + (this.dashed ? Math.max(0, row - this.files) * hollow : 0);
+  }
+
+  /** Something is about to happen to it or to a file in it. */
+  get fated(): boolean {
+    if (this.dies) return true;
+    for (const t of this.tiles.values()) if (t.marked) return true;
+    return false;
+  }
+
+  /** The counter that hangs under it while it falls. */
+  fallBox(): Box { return { x: this.left, y: this.top + this.tall + 3, w: FALL.w, h: FALL.h }; }
+  overFall(px: number, py: number): boolean {
+    if (!this.falling || !this.visible || Number.isNaN(this.sx)) return false;
+    const x = px - this.left, y = py - this.top - this.tall;
+    return x >= 0 && x <= FALL.w && y > 0 && y <= FALL.h + 6;
   }
 
   leftward(): boolean { return this.ax > this.x + this.w / 2; }

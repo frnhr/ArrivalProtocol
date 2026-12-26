@@ -4,14 +4,15 @@ import '@fontsource/chakra-petch/latin-700.css';
 import '../tokens.css';
 import './battle.css';
 import type { BattleUi, Frame, Hand, Hint, Stage, UiHit } from '../../game/contracts';
-import { BEAT, FILES } from '../../sim/files';
-import { bodyById, check, findFile, flareVictims, isWhite } from '../../sim/step';
+import { BEAT, FILES, HULLS, WEAPONS } from '../../sim/files';
+import { preview, type Preview } from '../../sim/preview';
+import { arrowIndex, bodyById, check, closed, digBeats, findFile, flareVictims, isShip, isWhite, transferBeats } from '../../sim/step';
 import type { Action, Body, Event, FileInst, State } from '../../sim/types';
 import { icon } from '../icons';
 import { Bars } from './bars';
 import { div, kick, setAttr, svg } from './dom';
 import { Effects } from './effects';
-import { Cargo, Demo, HandView, WHY } from './hand';
+import { Cargo, Demo, HandView, WHY, type ArrowHint } from './hand';
 import { follow, layout, type Box, type Circle } from './layout';
 import { Terminal } from './terminal';
 import type { Outlook } from './tile';
@@ -42,6 +43,8 @@ export interface BattleHud extends BattleUi {
   /** Show, on a loop, a ghost hand doing one thing. Any real move ends it. */
   demo(hint: Hint): void;
   stopDemo(): void;
+  /** The player has dragged an arrow once: the hint about it is over. Lasts for this visit; whoever keeps progress may set it. */
+  aimed: boolean;
   dispose(): void;
 }
 
@@ -50,12 +53,18 @@ const EDGE = 16, EDGE_COMPACT = 6;
 const RELAYOUT = 0.14;
 /** Below this there is no room to spell everything out: phones on their side, small windows. */
 const COMPACT = { width: 1000, height: 620 };
-/** What a window costs that hides a thing: your own ship first of all, a rock hardly anything. */
-const WEIGHT = { you: 3, ship: 1, freed: 0.8, rest: 0.3 };
+/** What a window costs that hides a thing: your own ship first of all. A rock with a file in it is loot, or a bomb. */
+const WEIGHT = { you: 3, ship: 1, freed: 0.8, loot: 1, empty: 0.3 };
+/** Beats before a wave from which the windows make room: that is when the stage marks the spots. */
+const WAVE_AHEAD = 4;
+/** Seconds of looking at a ship that aims at you, until the ghost hand turns its arrow on another one. */
+const ARROW_AFTER = 14;
 /** A flare is worth marking on the tiles for this many beats. */
 const SUN_AHEAD = 3;
 /** After a drop the pointer still rests where it let go. Nobody asked about that file: it must move first. */
 const QUIET_PX = 12;
+const NOWHERE = { x: -1, y: -1 };
+const POINTING = ['pointermove', 'pointerdown'] as const;
 const NOTHING: ReadonlyMap<number, number> = new Map();
 const NOBODY: ReadonlySet<number> = new Set();
 
@@ -69,8 +78,8 @@ export function createBattleUi(host: HTMLElement, stage: Stage): BattleHud {
   const cargo = new Cargo(root);
   const view: View = { width: 0, height: 0, compact: false, first: false };
   const next = div('bt-next', root);
-  const bars = new Bars(root, view);
   const terminal = new Terminal(root);
+  const bars = new Bars(root, view, terminal.zone);
   const tips = new TipView(root);
   const effects = new Effects(root);
   const voice = new Voice(root);
@@ -84,13 +93,13 @@ export function createBattleUi(host: HTMLElement, stage: Stage): BattleHud {
   const entering = new Map<number, string>();            // file id -> how its tile arrives
   const deaths = new Map<number, 'shatter' | 'fall'>();
   const floating: FolderWindow[] = [];                   // every window but yours, in a stable order
-  const hulls: Circle[] = [], heads: Circle[] = [];
+  const hulls: Circle[] = [], heads: (Circle & { body: number })[] = [];
   const bounds: Box = { x: 0, y: 0, w: 0, h: 0 };
   const dock: Box = { x: 0, y: 0, w: 0, h: 0 }, footer: Box = { x: 0, y: 0, w: 0, h: 0 }, clockBox: Box = { x: 0, y: 0, w: 0, h: 0 };
   const wire: Box = { x: 0, y: 0, w: 0, h: 0 };          // your own tether, corner to corner
   const topMiddle: Box = { x: 0, y: 0, w: 0, h: 0 };
   const keepOut = [dock, footer, clockBox, topMiddle];
-  const look: Outlook = { held: null, spend: 0, dig: 0, burns: NOTHING, takes: NOTHING, scoops: NOTHING, rmTarget: null, hover: null, sun: 0, sunlit: NOBODY };
+  const look: Outlook = { held: null, spend: 0, dig: 0, burns: NOTHING, takes: NOTHING, scoops: NOTHING, rmTarget: null, hover: null, sun: 0, sunlit: NOBODY, digBody: null, digPast: 0 };
 
   let current: State | null = null;
   let seen: { state: State | null; tick: number; act: unknown; preview: unknown; hand: string; hover: string } =
@@ -100,6 +109,9 @@ export function createBattleUi(host: HTMLElement, stage: Stage): BattleHud {
   let queued: Action | null = null, queuedIcon: string | null = null;
   /** A newcomer's first real move: from then on the SPACE key is shown. */
   let moved = true;
+  /** The pointer has moved since the battle opened. Until then the place the game reports for it is only a guess. */
+  let pointed = false;
+  let stillFor = 0, offered = false;                     // seconds without a move; and that this battle had its hint about arrows
   const letGo = { x: 0, y: 0, still: false };            // where the hand was last emptied, and that it has not moved since
   let handWas: Hand['kind'] = 'none';
   let overWindow: FolderWindow | null = null;            // the window the held file would go into
@@ -166,6 +178,12 @@ export function createBattleUi(host: HTMLElement, stage: Stage): BattleHud {
     look.scoops = p ? p.scoops : NOTHING;
     look.rmTarget = p?.action.type === 'rm' ? p.action.file : null;
     look.hover = f.hoverFile;
+    // Every file on top of the one you want costs a beat: show which.
+    const file = f.hand.kind === 'file' ? f.hand.file : f.hand.kind === 'none' && !s.act ? f.hoverFile : null;
+    const wanted = file === null ? null : findFile(s, file);
+    const from = f.hand.kind === 'arrow' ? bodyById(s, f.hand.body) : wanted?.body;
+    look.digBody = from && !closed(from) ? from.id : null;
+    look.digPast = from ? digBeats(s, from, wanted ? wanted.index : Math.max(0, arrowIndex(from))) : 0;
     // Who stands in the light. A preview that reaches the flare knows better: it has moved the ships already.
     const flareIn = s.flare ? s.flare.next - s.tick : Infinity;
     look.sun = flareIn <= SUN_AHEAD * BEAT && !(p && p.horizon >= flareIn) ? Math.max(1, Math.ceil(flareIn / BEAT)) : 0;
@@ -228,7 +246,8 @@ export function createBattleUi(host: HTMLElement, stage: Stage): BattleHud {
       const b = bodyById(s, w.id)!;
       const legal = choosing && accepts(s, hand, b);
       w.el.classList.toggle('legal', legal);
-      w.el.classList.toggle('illegal', choosing && !legal);
+      // What it would cost you is part of the choice: a window with a forecast on it never steps back.
+      w.el.classList.toggle('illegal', choosing && !legal && !w.fated);
       w.el.classList.toggle('source', choosing && (hand.kind === 'arrow' ? hand.body === w.id : look.held !== null && w.tiles.has(look.held)));
       w.el.classList.toggle('over', choosing && over === w.id && Boolean(preview?.ok));
       w.el.classList.toggle('refuses', choosing && over === w.id && !preview?.ok && preview?.why !== 'same-place');
@@ -272,10 +291,29 @@ export function createBattleUi(host: HTMLElement, stage: Stage): BattleHud {
       let c = lastSeen.get(b.id);
       if (!c) { c = { x: 0, y: 0, r: 0, weight: 1 }; lastSeen.set(b.id, c); }
       c.x = spot.x; c.y = spot.y; c.r = spot.r;
-      c.weight = b.id === s.youBody ? WEIGHT.you : isWhite(b) ? WEIGHT.ship : b.freed ? WEIGHT.freed : WEIGHT.rest;
+      c.weight = b.id === s.youBody ? WEIGHT.you : isWhite(b) ? WEIGHT.ship : b.freed ? WEIGHT.freed : b.files.length ? WEIGHT.loot : WEIGHT.empty;
       hulls.push(c);
       const head = stage.arrowSpot(b.id);
-      if (head?.visible) heads.push({ x: head.x, y: head.y, r: head.r, weight: b.id === s.youBody ? 4 : 1 });
+      if (head?.visible) heads.push({ x: head.x, y: head.y, r: head.r, weight: b.id === s.youBody ? 2 : 1, body: b.id });
+    }
+    for (const wave of s.waves) {
+      if (wave.at - s.tick > WAVE_AHEAD * BEAT) continue;
+      for (const seed of wave.bodies) {
+        const { r } = HULLS[seed.hull], p = stage.toScreen(seed.x, seed.z), rim = stage.toScreen(seed.x + r, seed.z);
+        hulls.push({ x: p.x, y: p.y, r: rim.x - p.x, weight: WEIGHT.loot });
+      }
+    }
+  }
+
+  /** Where its machines stand. Asked only when the windows look for new places: it costs more than the rest together. */
+  function findParts(s: State): void {
+    for (const w of floating) {
+      const spots: { x: number; y: number }[] = [];
+      for (const f of bodyById(s, w.id)?.files ?? []) {
+        const at = stage.fileSpot(f.id);
+        if (at?.visible) spots.push(at);
+      }
+      w.parts = spots;
     }
   }
 
@@ -286,6 +324,7 @@ export function createBattleUi(host: HTMLElement, stage: Stage): BattleHud {
     if (layoutDue || sinceLayout > RELAYOUT) {
       const me = current && windows.get(current.youBody);
       if (me) { wire.x = me.x + me.w; wire.y = me.y; wire.w = me.ax - wire.x; wire.h = me.ay - wire.y; }
+      if (current) findParts(current);
       layout(floating, hulls, heads, keepOut, bounds, me ? wire : null);
       sinceLayout = 0;
       layoutDue = false;
@@ -425,19 +464,60 @@ export function createBattleUi(host: HTMLElement, stage: Stage): BattleHud {
       if (body.hull === 'loose') text = `Harmless out here. Falls in ${Math.ceil((body.ttl ?? 0) / BEAT)} beats.`;
       else if (body.id === s.youBody) text = 'Eats the file under it. Throw it out.';
     } else if (file.kind === 'bomb' && file.t > 0 && isWhite(body)) text = `In their ship. Blows in ${Math.ceil(file.t / BEAT)}. Two hits near.`;
-    return file.kind === 'undo' && body.id === s.youBody ? { title: def.name, text, key: 'U' } : { title: def.name, text };
+    const tip: Tip = { title: def.name, text };
+    if (file.kind === 'undo' && body.id === s.youBody) tip.key = 'U';
+    const index = body.files.indexOf(file), dig = digBeats(s, body, index);
+    if (dig > 0 && !closed(body)) tip.more = `${transferBeats(body, index)} + ${dig} beats: ${dig} on top.`;
+    return tip;
+  }
+
+  function arrowTip(s: State, b: Body): Tip {
+    const does = b.files.some((q) => WEAPONS.has(q.kind)) ? 'fires' : b.files.some((q) => q.kind === 'engine') ? 'flies' : 'passes hits on';
+    return b.id === s.youBody ? { title: 'YOUR ARROW', text: `Where your ship ${does}. Drag it to aim.` }
+      : { title: `${b.name}'S ARROW`, text: `Where it ${does}. Drag it to another ship.` };
+  }
+
+  function fallTip(s: State, b: Body): Tip {
+    // In a low orbit an engine is all it takes. Everything else that falls has its time, and nothing changes that.
+    const cure = s.mods.lowOrbit && isShip(b) && b.hull !== 'station' ? b.crew > 0 ? ' Give it an engine, or jump.' : ' An engine would hold it.' : '';
+    return { title: 'FALLING', text: `Burns up in ${Math.ceil((b.ttl ?? 0) / BEAT)} beats.${cure}` };
+  }
+
+  /** The counter under a window that is about to fall. */
+  function fallAt(x: number, y: number): FolderWindow | null {
+    for (const w of windows.values()) if (w.overFall(x, y)) return w;
+    return null;
+  }
+  /** An arrowhead a press would grab: windows lie over it, and it lies over the hulls. */
+  function headAt(x: number, y: number): (typeof heads)[number] | null {
+    if (windowAt(x, y)) return null;
+    let best: (typeof heads)[number] | null = null, least = Infinity;
+    for (const h of heads) {
+      const d = Math.hypot(h.x - x, h.y - y);
+      if (d < h.r && d < least) { least = d; best = h; }
+    }
+    return best;
   }
 
   function showTip(f: Frame): void {
     if (f.hand.kind === 'none' && handWas !== 'none') { letGo.x = f.pointer.x; letGo.y = f.pointer.y; letGo.still = true; }
     else if (letGo.still && Math.hypot(f.pointer.x - letGo.x, f.pointer.y - letGo.y) > QUIET_PX) letGo.still = false;
     handWas = f.hand.kind;
-    const under = bars.over(f.pointer.x, f.pointer.y), zone = under && (under.press || f.hoverFile === null) ? under : null, on: unknown = zone ?? f.hoverFile;
+    const under = bars.over(f.pointer.x, f.pointer.y), zone = under && (under.press || f.hoverFile === null) ? under : null;
+    const { x, y } = f.pointer, falls = zone ? null : fallAt(x, y), head = zone || falls ? null : headAt(x, y);
+    const on: unknown = zone ?? falls ?? (head ? `arrow ${head.body}` : f.hoverFile);
     if (on !== hovered) { hovered = on; hoverFor = 0; } else hoverFor += f.dt;
     if (on === null || f.hand.kind !== 'none' || f.state.act || hoverFor < 0.22) { tips.hide(); return; }
     if (zone) {
       const tip = zone.tip();
       if (tip) tips.near(tip, zone.box, view.width, view.height); else tips.hide();
+      return;
+    }
+    const extra = falls ? bodyById(f.state, falls.id) : head ? bodyById(f.state, head.body) : undefined;
+    if (extra) {
+      if (falls) Object.assign(plate, falls.fallBox());
+      else if (head) { plate.x = head.x - head.r; plate.y = head.y - head.r; plate.w = plate.h = head.r * 2; }
+      if (letGo.still) tips.hide(); else tips.near(falls ? fallTip(f.state, extra) : arrowTip(f.state, extra), plate, view.width, view.height);
       return;
     }
     const at = letGo.still ? null : findFile(f.state, f.hoverFile!), w = at && windows.get(at.body.id);
@@ -452,6 +532,12 @@ export function createBattleUi(host: HTMLElement, stage: Stage): BattleHud {
     if (!hint) return;
     if (f.state.act || f.hand.kind !== 'none') { demo.stop(); return; }
     if (hint === 'gate') { demo.tap(f.dt, bars.gate.zones[0]!.box); return; }
+    if ('arrow' in hint) {
+      const head = heads.find((h) => h.body === hint.arrow), on = lastSeen.get(hint.to);
+      if (!head || !on || !bodyById(f.state, hint.to)) { demo.stop(); return; }
+      demo.pull(f.dt, head, on);
+      return;
+    }
     const at = findFile(f.state, hint.file), w = at && windows.get(at.body.id);
     if (!at || !w) { demo.stop(); return; }
     const to = hint.to === null ? null : windows.get(hint.to), b = hint.to === null ? null : bodyById(f.state, hint.to);
@@ -460,6 +546,36 @@ export function createBattleUi(host: HTMLElement, stage: Stage): BattleHud {
       target.x = w.ax + (w.ax < view.width / 2 ? 150 : -190); target.y = Math.max(70, w.ay - 120);
       demo.drag(f.dt, w.rowBox(at.index), target);
     }
+  }
+
+  /** A ship that aims at you, and the other one its next shot should hit instead: the pair that saves you most, against
+   *  just waiting. None when turning an arrow does nothing now, or the hint would teach the wrong thing. */
+  function arrowHint(s: State): ArrowHint | null {
+    const me = bodyById(s, s.youBody), foes = s.bodies.filter(isWhite);
+    const burning = (p: Preview): number => me?.files.filter((q) => p.burns.has(q.id)).length ?? 0;
+    const hits = (p: Preview, id: number): number => p.events.filter(({ event: e }) => e.k === 'hit' && e.body === id).length;
+    let best: ArrowHint | null = null, most = -1;
+    for (const b of foes) {
+      if (b.target !== s.youBody || !b.files.some((q) => WEAPONS.has(q.kind))) continue;
+      for (const o of foes) {
+        const aimed = preview(s, { type: 'aim', body: b.id, target: o.id });
+        if (!aimed.ok || aimed.dead) continue;
+        const idle = preview(s, { type: 'wait', beats: aimed.beats }), saved = burning(idle) - burning(aimed);
+        if (saved > most && hits(aimed, o.id) > hits(idle, o.id)) { most = saved; best = { arrow: b.id, to: o.id }; }
+      }
+    }
+    return best;
+  }
+
+  /** Nobody guesses that arrows can be dragged. The game's own hints come first; this one waits for a long look. */
+  function offerArrow(f: Frame): void {
+    if (f.state.act || f.hand.kind !== 'none') { stillFor = 0; return; }
+    if (ui.aimed || view.first || offered || demo.hint || f.state.over || (stillFor += f.dt) < ARROW_AFTER) return;
+    stillFor = -Infinity;                                // the answer stays the same until the next move
+    const hint = arrowHint(f.state);
+    if (!hint) return;
+    offered = true;
+    demo.start(hint, null);
   }
 
   /** The order that waits: a dashed plate where it will go. A waiting jump makes the gate's button breathe instead. */
@@ -482,12 +598,16 @@ export function createBattleUi(host: HTMLElement, stage: Stage): BattleHud {
   }
 
   function onKey(e: KeyboardEvent): void {
-    if (root.hidden || e.key !== '`') return;
+    // By its place, too: on many keyboards that key is a dead one. The slash is where every keyboard can type it.
+    const place = e.code === 'Backquote' && !e.ctrlKey && !e.metaKey && !e.altKey;
+    if (root.hidden || terminal.typing || !(place || e.key === '`' || e.key === '/')) return;
     e.preventDefault();
     terminal.show(true);
   }
   addEventListener('keydown', onKey);
   addEventListener('resize', measure);
+  const onPointer = (): void => { pointed = true; };
+  for (const kind of POINTING) addEventListener(kind, onPointer, true);
   bars.gate.button.addEventListener('click', () => {
     const dark = current !== null && current.tick < current.gateAt;
     if (dark) bars.gate.refuse();
@@ -500,17 +620,19 @@ export function createBattleUi(host: HTMLElement, stage: Stage): BattleHud {
   terminal.onCommand = (a) => ui.onCommand?.(a);
   bars.clock.onPeek = (on) => ui.onPeek?.(on);
   bars.clock.onRun = () => ui.onCommand?.({ type: 'wait', beats: 1 });
-  bars.clock.onWarn = () => { effects.word('this kills you', view.width - 100, view.height - 110); };
   voice.onNote = () => ui.onNote?.();
 
   const ui: BattleHud = {
     element: root,
-    onJump: null, onPause: null, onMute: null, onCommand: null, onPeek: null, onNote: null,
+    onJump: null, onPause: null, onMute: null, onCommand: null, onPeek: null, onNote: null, aimed: false,
 
     open(s, opts = {}) {
       root.hidden = false;
       view.first = opts.first ?? false;
       moved = !view.first;
+      pointed = offered = false;
+      stillFor = 0;
+      terminal.hideKey(view.first);
       bars.clock.hideKey(!moved);
       voice.hush();
       ui.setQueued(null);
@@ -529,8 +651,9 @@ export function createBattleUi(host: HTMLElement, stage: Stage): BattleHud {
 
     events(list, s) { onEvents(list, s); },
 
-    frame(f) {
+    frame(real) {
       if (root.hidden) return;
+      const f = pointed ? real : { ...real, pointer: NOWHERE, hoverBody: null, hoverFile: null };
       const s = f.state;
       current = s;
       clock += f.dt;
@@ -551,6 +674,7 @@ export function createBattleUi(host: HTMLElement, stage: Stage): BattleHud {
       if (bars.frame(f, windows.get(s.youBody)?.y ?? view.height, view.first)) voice.say('wave');
       voice.frame(f.dt);
       showTip(f);
+      offerArrow(f);
       runDemo(f);
       terminal.frame(f.dt);
     },
@@ -568,6 +692,7 @@ export function createBattleUi(host: HTMLElement, stage: Stage): BattleHud {
 
     echo(a, s) {
       demo.stop();
+      if (a.type === 'aim') ui.aimed = true;
       if (!moved && a.type !== 'wait') { moved = true; bars.clock.hideKey(false); }
       return terminal.echo(a, s);
     },
@@ -602,6 +727,7 @@ export function createBattleUi(host: HTMLElement, stage: Stage): BattleHud {
     dispose() {
       removeEventListener('keydown', onKey);
       removeEventListener('resize', measure);
+      for (const kind of POINTING) removeEventListener(kind, onPointer, true);
       bars.dispose();
       root.remove();
     },
