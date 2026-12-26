@@ -44,7 +44,9 @@ export const REGION_OF = (col: number): number => (col >= 12 ? 3 : Math.floor(co
 export const REGIONS = ['TIDEWATER', 'CINDER REACH', 'THE LONG COLD', 'ARRIVAL'] as const;
 
 const BOSS_AT: Record<number, BossId> = { 3: 'carrier', 7: 'foundry', 11: 'server' };
-const LEVEL_AT = [1, 1, 2, 3, 4, 5, 5, 6, 7, 8, 8, 9, 9];   // the second fight is still a beginner's
+const LEVEL_AT = [1, 1, 2, 3, 4, 5, 5, 6, 6, 7, 7, 9, 9];   // the second fight is still a beginner's
+/** Back from backup you know the ropes: the first region climbs at once, and the step into the second is flatter. */
+const LEVEL_AGAIN = [1, 2, 3, 4, 4, 5, 5, 6, 6, 7, 7, 9, 9];
 const NAMES = ['Orrin', 'Vesper', 'Kestrel', 'Halcyon', 'Ares', 'Lumen', 'Tarn', 'Marrow', 'Ilex', 'Cobalt', 'Sable', 'Juno', 'Petrel',
   'Anvil', 'Quill', 'Mistral', 'Onyx', 'Bracken', 'Calder', 'Dune', 'Ember', 'Fathom', 'Gale', 'Hollow', 'Iris', 'Jetty', 'Kiln', 'Lark', 'Moss', 'Nadir', 'Opal'];
 
@@ -57,12 +59,17 @@ export const STARTS: { id: string; name: string; hull: HullKind; files: FileKind
 export const BASE_UNLOCKED: FileKind[] = ['clock', 'rm', 'zip', 'engine', 'shield', 'sleep', 'undo'];
 export const UNLOCKABLE: FileKind[] = LOOT.filter((k) => !BASE_UNLOCKED.includes(k));
 
+/** What you are called before you ever came back from backup. */
+const FIRST_VERSION = '1.0';
+
 /** Levels added to a column: the middle region at the first step, everything from the second. */
 const harder = (beta: number, col: number): number => (beta > 1 || (beta === 1 && col >= 4 && col <= 7) ? 1 : 0);
 
 export function newRun(seedText: string, version: string, opts: RunOpts = {}): Run {
   const { unlocked = BASE_UNLOCKED, start = 'tug', beta = 0, daily = null, fresh = null } = opts;
   const seed = hashSeed(seedText);
+  // A daily is the same map for everybody, whoever plays it first.
+  const levels = version === FIRST_VERSION && daily === null ? LEVEL_AT : LEVEL_AGAIN;
   const rng = makeRng(seed);
   const names = rng.shuffle(NAMES);
   const nodes: MapNode[] = [];
@@ -70,13 +77,16 @@ export function newRun(seedText: string, version: string, opts: RunOpts = {}): R
   for (let col = 0; col < COLS; col++) {
     const boss = BOSS_AT[col];
     const rows = col === 12 || boss || col === 0 ? 1 : rng.int(2, 3);
-    const special = rng.shuffle<NodeKind>(['swarm', 'low', 'flare', 'derelict', 'fight', 'fight']);
+    // A derelict is a rest stop, and nobody dies there. One to a region is a landmark to route for; one among the hard fights
+    // of the last region would be the answer to every fork.
+    const region = REGION_OF(col), rested = region > 1 || nodes.some((n) => n.spec.kind === 'derelict' && REGION_OF(n.col) === region);
+    const special = rng.shuffle<NodeKind>(['swarm', 'low', 'flare', rested ? 'fight' : 'derelict', 'fight', 'fight']);
     const list: MapNode[] = [];
     for (let row = 0; row < rows; row++) {
       const kind: NodeKind = col === 12 ? 'entry' : boss ? 'boss' : col === 0 ? 'fight' : col === 1 && special[row] === 'flare' ? 'fight' : special[row]!;
       list.push({
         id: nodes.length + list.length, col, row, rows, next: [], name: col === 12 ? 'Arrival' : names.pop() ?? `KX-${col}${row}`,
-        spec: { kind, level: Math.min(9, LEVEL_AT[col]! + harder(beta, col)), seed: hashSeed(`${seedText}/${col}/${row}`), ...(boss ? { boss } : {}) },
+        spec: { kind, level: Math.min(9, levels[col]! + harder(beta, col)), seed: hashSeed(`${seedText}/${col}/${row}`), ...(boss ? { boss } : {}) },
       });
     }
     nodes.push(...list);
@@ -186,7 +196,7 @@ export const BETA_NOTES: readonly { note: string; effect: string }[] = [
 ];
 
 /** What the crew of a rescued boss builds into it for you: a pair that works together, the machine last. */
-const GIFTS: Record<BossId, FileKind[]> = { carrier: ['clock', 'launcher'], foundry: ['clock', 'forge'], server: ['shield', 'rail'] };
+const GIFTS: Record<BossId, FileKind[]> = { carrier: ['clock', 'launcher'], foundry: ['clock', 'forge'], server: ['clock', 'engine'] };
 
 /** Bank a won battle: the ship you are in, the freed ships that follow, everybody else sent ahead. */
 export function settle(run: Run, node: MapNode, s: State): Outcome {
@@ -238,10 +248,13 @@ export function rearrange(run: Run, from: { ship: number; index: number }, to: {
   return true;
 }
 
+/** Can a follower go ahead from here? Not before the way down: there is no ahead left, and who comes home is what it is about. */
+export const canSendAhead = (run: Run): boolean => !choices(run).some((n) => n.spec.kind === 'entry');
+
 /** Send a follower ahead: its people are safe, its files are gone. */
 export function sendAhead(run: Run, ship: number): boolean {
   const f = run.fleet[ship];
-  if (!f || ship === 0) return false;
+  if (!f || ship === 0 || !canSendAhead(run)) return false;
   run.safe += f.crew;
   run.fleet = run.fleet.filter((q) => q !== f);
   return true;

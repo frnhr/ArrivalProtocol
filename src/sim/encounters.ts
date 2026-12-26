@@ -125,10 +125,10 @@ const OPENING_SHARE = 0.85, SECOND_SHARE = 0.35, SECOND_AT = 10;
  * files. Showers of rubble fall past, in rows: most of it is heat shield, and one flight along a row takes all of it.
  */
 const ENTRY = {
-  first: 8, period: 3, min: 0.9,   // beats
+  first: 8, period: 3, min: 1,     // beats
   showers: { from: 2, every: 3, stays: 1.8, size: 3 },
-  // Where a row starts, and the step to its next rock.
-  rows: [[-7, -4, 2.9, 0.4], [-13, 5.6, 2.9, 0.9], [-1, -6.5, 2.7, 1.2], [-3, 3.4, 2.8, -0.8], [-14, -3.6, 2.6, -1.6], [2, 1.5, 2.6, 1.6], [-5, 0, 2.9, 0], [3, -5.4, 0.9, 2.8]] as [number, number, number, number][],
+  // Where a row starts, and the step to its next rock. Never where your convoy waits, nor behind your folder at the lower left.
+  rows: [[-7, -4, 2.9, 0.4], [3.6, 6.9, 2.8, -0.9], [-1, -6.5, 2.7, 1.2], [-3, 3.4, 2.8, -0.8], [-7.4, -7.4, 2.8, 0.3], [2, 1.5, 2.6, 1.6], [-5, 0, 2.9, 0], [3, -5.4, 0.9, 2.8]] as [number, number, number, number][],
 };
 
 const foe = (f: FoeRow, at: [number, number]): BodySeed =>
@@ -161,7 +161,7 @@ function build(spec: NodeSpec, fleet: Ship[], patches: PatchId[], unlocked: read
   };
 
   if (spec.kind === 'entry') {
-    entry = { next: ENTRY.first * BEAT, period: ENTRY.period * BEAT, min: ENTRY.min * BEAT };
+    entry = { next: ENTRY.first * BEAT, period: ENTRY.period * BEAT, min: ENTRY.min * BEAT, count: 0 };
     for (const [x, z] of [[0, -4], [1, 6]] as const) others.push({ hull: 'rock', files: ['plate'], x, z });
     const { from, every, stays, size } = ENTRY.showers, rows = rng.shuffle(ENTRY.rows);
     for (let i = 0; from + i * every < gate; i++) {
@@ -180,7 +180,7 @@ function build(spec: NodeSpec, fleet: Ship[], patches: PatchId[], unlocked: read
       ? { hull: 'needle', name: 'MAGPIE', files: ['hook', 'plate', 'update'], x: 13, z: -5, crew: 60 }
       : { hull: 'needle', name: 'RAMMER', files: ['plate', 'engine', 'update'], x: 13, z: -5, crew: 40 };
     waves.push({ at: 6 * BEAT, bodies: [thief] });
-    if (spec.level > 6) waves.push({ at: 8 * BEAT, bodies: [{ hull: 'lancer', name: 'TWIN', files: ['gun', 'plate', 'gun', 'update'], x: 13, z: 6, crew: 120 }] });
+    if (spec.level > 4) waves.push({ at: 8 * BEAT, bodies: [{ hull: 'lancer', name: 'TWIN', files: ['gun', 'plate', 'gun', 'update'], x: 13, z: 6, crew: 120 }] });
   } else if (spec.kind === 'boss') {
     const row = BOSSES[spec.boss!];
     others.push({ hull: spec.boss!, files: row.files, crew: row.crew, x: 11, z: 0 }, ...row.guards.map((g) => ({ ...g })));

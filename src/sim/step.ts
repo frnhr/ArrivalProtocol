@@ -562,9 +562,11 @@ function finish(s: State): void {
   } else if (a.type === 'drop') float(s, f, a.x, a.z);
   else if (a.type === 'move') {
     const to = bodyById(s, a.to);
-    if (!to || to.files.length >= to.slots || closed(to)) { bounceBack(s, act, f, a.to); return; }
+    // Your own ship with an update aboard looks white while you are in the beam above it. It is still yours to land in.
+    const home = f.kind === 'you' && to?.id === act.from;
+    if (!to || to.files.length >= to.slots || (closed(to) && !home)) { bounceBack(s, act, f, a.to); return; }
     if (f.kind === 'update' && act.from === s.youBody && to.id !== s.youBody && isShip(to) && !to.freed) combo(s, 'regift', to.id);
-    mount(s, act, f, to, isWhite(to) ? 0 : a.index);
+    mount(s, act, f, to, isWhite(to) && !home ? 0 : a.index);
   }
 }
 
@@ -572,7 +574,7 @@ function finish(s: State): void {
 function bounceBack(s: State, act: Act, f: FileInst, to: number): void {
   s.events.push({ k: 'refused', file: f.id, to });
   const back = bodyById(s, act.from);
-  if (back && back.files.length < back.slots && !closed(back)) mount(s, act, f, back, f.kind === 'you' ? back.files.length : 0);
+  if (back && back.files.length < back.slots && (f.kind === 'you' || !closed(back))) mount(s, act, f, back, f.kind === 'you' ? back.files.length : 0);
   else if (f.kind === 'you') { s.killer = 'nowhere to land'; die(s); }
   else {
     const near = back ?? bodyById(s, to) ?? bodyById(s, s.youBody);
@@ -662,6 +664,7 @@ function runFiles(s: State, b: Body, booms: Boom[]): void {
     if (!s.bodies.includes(b) || !b.files.includes(f)) continue;
     if (f.kind === 'update' && b.id !== s.youBody) continue;
     if (WEAPONS.has(f.kind) && !bodyById(s, b.target)) continue;
+    if (f.kind === 'forge' && s.entry && s.entry.count > 0) continue;   // it cannot print in the fire, or a forge would sit the way down out
     const index = b.files.indexOf(f);
     f.t -= under(b, index, 'clock') ? 2 : 1;
     if (f.t > 0) continue;
@@ -803,11 +806,35 @@ function hazards(s: State, booms: Boom[]): void {
     for (const b of flareVictims(s)) hit(s, b, 'flare', booms, 'the sun');
   }
   if (s.entry && s.tick >= s.entry.next) {
-    s.entry.period = Math.max(s.entry.min, s.entry.period - BEAT / 2);
-    s.entry.next = s.tick + s.entry.period;
+    nextBurn(s.entry, s.tick);
     s.events.push({ k: 'scorch' });
-    for (const b of s.bodies.slice()) if (isShip(b)) hit(s, b, 'entry', booms, 're-entry');
+    for (const b of s.bodies.slice()) for (let i = isShip(b) ? burnOn(s, b, s.entry.count) : 0; i > 0; i--) hit(s, b, 'entry', booms, 're-entry');
   }
+}
+
+function nextBurn(e: NonNullable<State['entry']>, now: number): void {
+  e.count++;
+  e.period = Math.max(e.min, e.period - BEAT / 2);
+  e.next = now + e.period;
+}
+
+/**
+ * How many files the nth burn of the way down takes off a ship. The convoy flies in your wake, where only every fifth
+ * burn reaches it. A big hull catches more fire: now and then a burn takes two.
+ */
+function burnOn(s: State, b: Body, n: number): number {
+  const { wake, nine, eleven } = TUNE.burn;
+  if (b.id !== s.youBody && !isWhite(b)) return n % wake === 0 ? 1 : 0;
+  return b.slots >= 9 && n % (b.slots >= 11 ? eleven : nine) === 0 ? 2 : 1;
+}
+
+/** How many more files the fire will take off this ship before the gate lights: the number to beat on the way down. */
+export function burnsLeft(s: State, b: Body): number {
+  if (!s.entry) return 0;
+  const e = { ...s.entry };
+  let n = 0;
+  while (e.next <= s.gateAt) { nextBurn(e, e.next); n += burnOn(s, b, e.count); }
+  return n;
 }
 
 /** Everything the next flare would hit: whatever no wide body stands between it and the sun. */

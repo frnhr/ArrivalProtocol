@@ -1,5 +1,6 @@
 // The balance tables. Not a test: run by hand after touching files.ts or encounters.ts.
-//   npx tsx tests/balance.ts runs   novice,average,expert 40 [from] [mule|dart|ambulance|beta1..3]   whole runs
+//   npx tsx tests/balance.ts runs   novice,average,expert 40 [from] [mule|dart|ambulance|beta1..3|again|derelict]
+//                                                                         whole runs; again: not the first life; derelict: always to the rest stop
 //   npx tsx tests/balance.ts levels idle,average fight,swarm 1,5,9 20    one battle, with the kit a run brings there
 //   npx tsx tests/balance.ts tricks 40                                   one-trick players against the same skill
 //   npx tsx tests/balance.ts without 100                                 the same boards without flying, aiming, ...
@@ -71,15 +72,21 @@ function family(verb: string): string {
 
 const [mode, ...args] = process.argv.slice(2);
 
+const road = (how: string): Parameters<typeof playRun>[2] =>
+  how.startsWith('beta') ? { beta: Number(how.slice(4)) } : how === 'again' ? { version: '1.1' } : how === 'derelict' ? { prefer: 'derelict' } : how ? { start: how } : {};
+
 function runs(label: string, skill: Skill, n: number, from: number, filter?: Filter, how = ''): void {
   const t = Date.now();
-  const all = Array.from({ length: n }, (_, i) => playRun(`balance-${from + i}`, skill, { ...(filter ? { filter } : {}), ...(how.startsWith('beta') ? { beta: Number(how.slice(4)) } : how ? { start: how } : {}) }));
+  const all = Array.from({ length: n }, (_, i) => playRun(`balance-${from + i}`, skill, { ...(filter ? { filter } : {}), ...road(how) }));
   const legs = all.flatMap((r) => r.legs);
   console.log(`${label.padEnd(11)} won ${pct(all.filter((r) => r.won).length, n)}  systems ${mean(all.map((r) => r.systems)).toFixed(1)}  people ${mean(all.map((r) => r.people)).toFixed(0)}`
     + `  bar ${mean(all.filter((r) => r.won).map((r) => r.install)).toFixed(0)}  moves ${mean(legs.map((l) => l.report.moves)).toFixed(1)}  beats ${mean(legs.map((l) => l.report.beats)).toFixed(1)}  ${((Date.now() - t) / n / 1000).toFixed(1)}s/run`);
   if (filter) return;
   console.log(`  died in: ${tally(all.flatMap((r) => (r.diedIn ? [`${r.diedIn}@${r.systems}`] : [])))}`);
   const seen = tally(legs.map((l) => l.kind)).split(', ').map((q) => q.split(' ')[0]!);
+  const last = all.flatMap((r) => r.legs.filter((l) => l.kind === 'entry')), down = last.filter((l) => l.report.over !== 'dead');
+  const behind = (l: typeof legs[number]): number => l.opening.bodies.filter((b) => b.freed && b.id !== l.opening.youBody).reduce((sum, b) => sum + b.crew, 0);
+  console.log(`  on the way down: in ${tally(last.map((l) => l.opening.bodies[0]!.hull))}; winners brought ${mean(down.map(behind)).toFixed(0)} people behind them and lost ${mean(down.map((l) => l.report.end.lost)).toFixed(0)}; bar on arrival ${mean(down.map((l) => l.bar)).toFixed(0)}`);
   console.log(`  death rate: ${seen.map((k) => { const l = legs.filter((q) => q.kind === k); return `${k} ${pct(l.filter((q) => q.report.over === 'dead').length, l.length).trim()} of ${l.length}`; }).join(', ')}`);
   const regions: [string, number, number][] = [['1', 0, 3], ['2', 4, 7], ['3', 8, 11]];
   const rate = (q: typeof legs): string => `${pct(q.filter((l) => l.report.over === 'dead').length, q.length).trim()} of ${q.length}`;
@@ -138,6 +145,12 @@ if (mode === 'runs') {
     const alive = Array.from({ length: Number(n) }, (_, i) => play(encounter({ kind: 'entry', level: 9, seed: 9000 + i * 77 }, [{ hull, name: 'YOU', files, crew: 0 }], []), bot(i + 1))).filter((q) => q.over !== 'dead').length;
     return `${name} ${pct(alive, Number(n)).trim()}`;
   }).join(', ')}`);
+  // With 1,320 people behind you: what the files you give them buy.
+  for (const [hull, files] of kits.slice(1)) for (const each of [0, 1, 2, 4]) for (const k of ['average', 'expert'] as const) {
+    const mates: Ship[] = (['liner', 'carrier'] as const).map((h, i) => ({ hull: h, name: h.toUpperCase(), files: Array.from({ length: each }, () => 'plate' as const), crew: [420, 900][i]! }));
+    const ends = Array.from({ length: Number(n) }, (_, i) => play(encounter({ kind: 'entry', level: 9, seed: 9000 + i * 77 }, [{ hull, name: 'YOU', files, crew: 0 }, ...mates], []), human(SKILLS[k], i + 1))).filter((q) => q.over !== 'dead');
+    console.log(`${`${hull} with ${files.length} files`.padEnd(21)} ${each} on each follower, ${k.padEnd(7)} alive ${pct(ends.length, Number(n))}  of 1320 people lost ${mean(ends.map((q) => q.end.lost)).toFixed(0)}`);
+  }
 } else if (mode === 'loot') {
   // The same boards twice, with the file aboard and with a plate in its place; and how often that changes anything.
   const [n = '60', which = LOOT.join(',')] = args;

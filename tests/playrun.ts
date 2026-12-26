@@ -3,6 +3,7 @@ import { FILE_WORTH, human, play, SKILLS, type Filter, type Report, type Skill }
 import { FILES, HULLS } from '../src/sim/files';
 import { makeRng } from '../src/sim/rng';
 import { choices, LOOT, newRun, openNode, people, settle, type MapNode, type Run } from '../src/sim/run';
+import type { NodeKind } from '../src/sim/encounters';
 import type { FileKind, State } from '../src/sim/types';
 
 // Top to bottom: what a sensible player lets burn first. `you` always sits at the bottom.
@@ -56,20 +57,21 @@ function topUp(run: Run): void {
   }
 }
 
-export interface Leg { col: number; kind: string; opening: State; report: Report }
+export interface Leg { col: number; kind: string; bar: number; opening: State; report: Report }
 export interface RunReport { won: boolean; systems: number; diedIn: string | null; people: number; install: number; legs: Leg[]; run: Run }
 
-export function playRun(seed: string, skill: Skill, opts: { filter?: Filter; start?: string; unlocked?: FileKind[]; beta?: number } = {}): RunReport {
-  const run = newRun(seed, '1.0', { ...(opts.unlocked ? { unlocked: opts.unlocked } : {}), ...(opts.start ? { start: opts.start } : {}), beta: opts.beta ?? 0 });
+export function playRun(seed: string, skill: Skill, opts: { filter?: Filter; start?: string; unlocked?: FileKind[]; beta?: number; version?: string; prefer?: NodeKind } = {}): RunReport {
+  const run = newRun(seed, opts.version ?? '1.0', { ...(opts.unlocked ? { unlocked: opts.unlocked } : {}), ...(opts.start ? { start: opts.start } : {}), beta: opts.beta ?? 0 });
   const rng = makeRng(run.seed ^ 0x5bd1e995);
   const legs: Leg[] = [];
   let node: MapNode | undefined;
   while (!run.done) {
-    node = rng.pick(choices(run));
+    const roads = choices(run), any = rng.pick(roads);
+    node = roads.find((n) => n.spec.kind === opts.prefer) ?? any;
     if (run.battles > 0) { if (skill === SKILLS.novice) topUp(run); else repack(run, node.spec.kind === 'entry'); }
     const opening = openNode(run, node);
     const report = play(opening, human(skill, rng.int(1, 1e9), opts.filter));
-    legs.push({ col: node.col, kind: node.spec.boss ?? node.spec.kind, opening, report });
+    legs.push({ col: node.col, kind: node.spec.boss ?? node.spec.kind, bar: run.install, opening, report });
     if (report.over === 'dead') { run.done = 'dead'; break; }
     settle(run, node, report.end);
   }

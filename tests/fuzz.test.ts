@@ -52,7 +52,7 @@ function hostileBoard(rng: Rng): State {
     you: { hull, files: mine, x: rng.int(-17, 17), z: rng.int(-8, 8), crew: rng.int(0, 1) * 30 }, others, gate: rng.int(5, 60),
     mods: { lowOrbit: rng.next() < 0.2, patches: rng.shuffle(PATCHES).slice(0, rng.int(0, 7)) },
     flare: rng.next() < 0.2 ? { period: rng.int(1, 8) * 10, next: rng.int(1, 60), dx: 0.447, dz: -0.894 } : null,
-    entry: rng.next() < 0.2 ? { next: 30, period: 40, min: 9 } : null,
+    entry: rng.next() < 0.2 ? { next: 30, period: 40, min: 9, count: 0 } : null,
     waves: rng.next() < 0.4 ? [{ at: 50, bodies: others.slice(0, 2), eager: rng.next() < 0.5 }] : [],
   });
 }

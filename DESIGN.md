@@ -40,7 +40,7 @@ and its program at once. Files are physical machines on the hull: steal the gun 
    digging.
 8. A bubble stops one hit and keeps your hands out, then takes five beats to come back. It does not stop re-entry.
 9. `update` makes its ship attack you. Pull it out and the windows turn amber: that ship is yours, and its guns turn on
-   its old friends. Aboard *your* ship it eats the file under it every four beats.
+   its old friends. Aboard *your* ship it eats the file under it every four beats; the ship is still yours to move about in.
 10. Touching a white ship runs a **trace**. After nine beats of touching, `update` lands on top of your folder.
 11. A program works on the file directly under it.
 12. The gate lights after about twenty beats, or when nothing white is left. Jump when you like. Freed ships come too:
@@ -48,8 +48,18 @@ and its program at once. Files are physical machines on the hull: steal the gun 
 13. From the second level on a fight has a **second act**: a late ship, which comes at once when nobody armed is left.
 14. People die with their ship, whoever flew it. The dead are counted.
 
-A run is 12 systems in three regions, each ending in a boss, then **ENTRY**: the planet burns the top file off every
-ship on a quickening beat. No folder is deep enough to sit it out, so take heat shield from the rubble that falls past.
+A run is 12 systems in three regions, each ending in a boss, then **ENTRY**: 14 burns in 24 beats, each on the top file of
+your ship. No folder is deep enough to sit it out and no forge prints in the fire, so take heat shield from the rubble that
+falls past. Two questions are asked before it, on the map:
+
+- **Which ship do you ride down in?** A big hull holds more and catches more: 16 files burn off one of nine slots, 18 off the
+  SERVER, and those come as double burns.
+- **What do you give the others?** The convoy flies in your wake, where only every fifth burn reaches it: a follower with two
+  files arrives, an empty one dies with everybody aboard unless you throw it something on the way. Those files are yours too.
+  Nobody can be sent ahead from the last system; before that, always.
+
+A **derelict** is a rest stop: programs to carry off, hardly any danger, hardly any people. There is at most one to a region,
+as a landmark to route for, and none in the last region.
 
 **The bar is the clock.** Every two and a half beats of any battle install one percent of 2.0. A clean run gets to ENTRY
 at about 87%. The white front on the map follows the bar: a system behind it holds two more drones. At 100% it is
@@ -58,7 +68,8 @@ everywhere, Arrival included, and every battle opens with the trace half burnt.
 2.0 patches your favourite trick at 25, 45 and 65%, never at ENTRY. Enemies have no scripts and no stats: each is a row
 of files. The director judges you by the fleet that left the last battle, so repacking on the map changes nobody's mind.
 
-A boss you free always follows you, and its crew builds a machine into it: that is what bosses are for. A file you have
+A boss you free always follows you, and its crew builds a machine into it: that is what bosses are for. (The last one's is an
+engine under a clock, for the way down.) Your first life starts gently; from the second on the first region climbs at once. A file you have
 just unlocked waits in a WRECK in the first ordinary battle of the next run.
 
 ## Look (the art bible)

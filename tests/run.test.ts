@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { human, idle, play, SKILLS } from '../src/sim/bots';
 import { BEAT, HULLS } from '../src/sim/files';
 import { encounter, gateBeats, type NodeKind, type NodeSpec, type Ship } from '../src/sim/encounters';
-import { BASE_UNLOCKED, BETA_NOTES, choices, COLS, frontCol, installAfter, LOOT, newRun, nextPatch, nodeById, openNode, overrun, people, rearrange, sendAhead, settle, STARTS, UNLOCKABLE, type Run } from '../src/sim/run';
+import { BASE_UNLOCKED, BETA_NOTES, canSendAhead, choices, COLS, frontCol, installAfter, LOOT, newRun, nextPatch, nodeById, openNode, overrun, people, rearrange, sendAhead, settle, STARTS, UNLOCKABLE, type Run } from '../src/sim/run';
 import { arrowIndex, cloneState, has, isWhite } from '../src/sim/step';
 import type { Body, FileKind, State } from '../src/sim/types';
 import { invariants, runTests, test } from './kit';
@@ -183,6 +183,32 @@ test('rearrange and sendAhead lose no file and no person', () => {
   assert.ok(!rearrange(run, { ship: 0, index: 0 }, { ship: 1, index: 0 }), 'an update is not cargo');
   assert.ok(rearrange(run, { ship: 0, index: 0 }, { ship: 0, index: 1 }));
 });
+test('before the way down nobody can be sent ahead: who comes home is what it is about', () => {
+  const run = newRun('last', '1.0'), mate = (): Ship => ({ hull: 'barge', name: 'B', files: ['plate'], crew: 160 });
+  run.fleet.push(mate(), mate());
+  run.at = run.nodes.find((n) => n.spec.boss === 'foundry')!.id;
+  assert.ok(canSendAhead(run) && sendAhead(run, 2));
+  run.at = run.nodes.find((n) => n.spec.boss === 'server')!.id;
+  assert.ok(!canSendAhead(run) && !sendAhead(run, 1));
+  assert.equal(run.fleet.length, 2);
+});
+test('a derelict is a landmark: at most one to a region, none in the last', () => {
+  let found = 0;
+  for (let i = 0; i < 200; i++) {
+    const regions = newRun(`rest-${i}`, '1.0').nodes.filter((n) => n.spec.kind === 'derelict').map((n) => Math.floor(n.col / 4));
+    assert.equal(new Set(regions).size, regions.length);
+    assert.ok(regions.every((r) => r < 2));
+    found += regions.length;
+  }
+  assert.ok(found > 200, `${found} on 200 maps`);
+});
+test('back from backup the first region climbs at once; a daily is the same map whoever plays it', () => {
+  const levels = (r: Run): number[] => Array.from({ length: COLS }, (_, col) => r.nodes.find((n) => n.col === col)!.spec.level);
+  const first = levels(newRun('x', '1.0')), again = levels(newRun('x', '1.4'));
+  assert.ok(again.every((l, i) => l >= first[i]!) && again.join() !== first.join());
+  for (const l of [first, again]) assert.ok(l.every((q, i) => i === 0 || q >= l[i - 1]!), l.join());
+  assert.deepEqual(newRun('daily', '1.0', { daily: '2026-12-26' }).nodes, newRun('daily', '1.7', { daily: '2026-12-26' }).nodes);
+});
 test('patches come at 25, 45 and 65, answer the favourite trick, may come in pairs, and never on the way down', () => {
   const run = newRun('patch', '1.0');
   run.combos = { return: 1, eviction: 9, chain: 3 };
@@ -205,7 +231,7 @@ test('patches come at 25, 45 and 65, answer the favourite trick, may come in pai
   assert.deepEqual(settle(late, arrival, won(openNode(late, arrival))).patches, []);
 });
 test('a boss you save always follows you, with a machine its crew built in', () => {
-  for (const [boss, files] of [['carrier', 'clock,launcher'], ['foundry', 'clock,forge'], ['server', 'shield,rail']] as const) {
+  for (const [boss, files] of [['carrier', 'clock,launcher'], ['foundry', 'clock,forge'], ['server', 'clock,engine']] as const) {
     const run = newRun('gift', '1.0'), node = run.nodes.find((n) => n.spec.boss === boss)!;
     const free = (left: FileKind[]) => (e: State): void => {
       const b = e.bodies.find((q) => q.hull === boss)!;
@@ -243,11 +269,24 @@ test('each beta step does what its note says, in at most ten words', () => {
   assert.ok(installAfter(at(3), 200) > installAfter(at(2), 200));
 });
 test('on the way down nobody survives by waiting, whatever the kit', () => {
+  const server = (files: FileKind[]): Ship => ({ hull: 'server', name: 'S', files: [...files, 'you'], crew: 0 });
   const kits: Ship[] = [
     { ...TUG, files: ['engine', 'you'] },
+    server(['plate', 'plate', 'plate', 'plate', 'plate', 'plate', 'plate', 'plate', 'clock', 'forge']),
+    server(['clock', 'forge', 'plate', 'plate', 'plate', 'plate', 'clock', 'forge', 'plate', 'plate']),
     { hull: 'carrier', name: 'C', files: ['plate', 'plate', 'shield', 'clock', 'forge', 'plate', 'plate', 'engine', 'you'], crew: 0 },
     { hull: 'server', name: 'S', files: ['clock', 'shield', 'clock', 'forge', 'plate', 'plate', 'plate', 'plate', 'plate', 'forge', 'you'], crew: 0 }];
   for (const kit of kits) for (let seed = 0; seed < 3; seed++) assert.equal(play(encounter({ kind: 'entry', level: 9, seed }, [kit], []), idle).over, 'dead', kit.files.join());
+});
+test('nothing opens or falls past where your convoy waits or your folder hangs, on the way down least of all', () => {
+  // The dock at the lower left hides x < -10, z > 4 at every window size; the berths are where followers wait.
+  const convoy: Ship[] = [TUG, { hull: 'liner', name: 'A', files: [], crew: 0 }, { hull: 'liner', name: 'B', files: [], crew: 0 }];
+  for (const kind of ['fight', 'swarm', 'low', 'flare', 'entry'] as NodeKind[]) for (let seed = 0; seed < 40; seed++) {
+    const s = encounter({ kind, level: 8, seed }, convoy, [], LOOT, 1);
+    const [, a, b] = s.bodies as [Body, Body, Body];
+    for (const o of [...s.bodies.slice(3), ...s.waves.flatMap((w) => w.bodies)]) assert.ok(!(o.x < -10 && o.z > 4), `${kind} ${seed}: ${o.hull} at ${o.x},${o.z}`);
+    if (kind === 'entry') for (const o of s.waves.flatMap((w) => w.bodies)) for (const f of [a, b]) assert.ok(!covers(f, { ...f, hull: o.hull, x: o.x, z: o.z }), `rubble at ${o.x},${o.z} in ${f.name}`);
+  }
 });
 test('a run saved as JSON and loaded opens the same battle and plays the same', () => {
   const run = newRun('save', '1.0');

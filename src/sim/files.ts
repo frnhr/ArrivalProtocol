@@ -26,7 +26,7 @@ export const FILES: Record<FileKind, FileDef> = {
   hook:     { name: 'hook.sys',     size: 3, cls: 'part', period: 4, blurb: "Steals the arrow target's top file." },
   bomb:     { name: 'bomb.sys',     size: 2, cls: 'part', blurb: 'In their ship: blows in three beats. Two hits near.' },
   shield:   { name: 'shield.sys',   size: 3, cls: 'part', period: 5, blurb: 'A bubble. Stops one hit, and hands.' },
-  forge:    { name: 'forge.sys',    size: 3, cls: 'part', period: 6, blurb: 'Prints a plate on top.' },
+  forge:    { name: 'forge.sys',    size: 3, cls: 'part', period: 6, blurb: 'Prints a plate on top. Not in the fire.' },
   mass:     { name: 'mass.sys',     size: 4, cls: 'part', blurb: 'Everything loose falls toward it.' },
   clock:    { name: 'clock.exe',    size: 2, cls: 'program', blurb: 'The file below runs twice as fast.' },
   copy:     { name: 'copy.exe',     size: 1, cls: 'program', charges: 1, blurb: 'Take the file below and it stays, too. Once.' },
@@ -81,6 +81,9 @@ export const TUNE = {
   ownerGrace: 2,                   // beats a new missile ignores the ship that built it
   missileTtl: 22,
   sunBlockR: 1.1,                  // a body at least this wide throws a shadow in a flare
+  // Re-entry. Size has a price here and nowhere else, or the roomiest hull would win the way down by itself.
+  // Every how many burns: one reaches the convoy, one takes two files off a hull of nine slots or of eleven.
+  burn: { wake: 5, nine: 7, eleven: 3 },
 };
 
 export const PROGRAM_BELOW: ReadonlySet<FileKind> = new Set(['clock', 'copy', 'zip', 'fan', 'lock']);

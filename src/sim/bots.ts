@@ -1,6 +1,7 @@
 import { BEAT, FILES, HULLS, TUNE, WEAPONS, arrowSet } from './files';
+import { PREVIEW_AFTER } from './preview';
 import { makeRng } from './rng';
-import { alongLine, arrowIndex, bodyById, canUndo, check, cloneState, flareVictims, flyPoint, has, hostileLeft, isShip, isWhite, resolve, scoopable, start, tick, undoTo } from './step';
+import { alongLine, arrowIndex, bodyById, burnsLeft, canUndo, check, cloneState, flareVictims, flyPoint, has, hostileLeft, isShip, isWhite, resolve, scoopable, start, tick, undoTo } from './step';
 import type { Action, Body, FileInst, FileKind, State } from './types';
 
 // Search bots. They prove the rules have depth (a planner must beat a greedy player, which must beat an idle one), they
@@ -16,8 +17,8 @@ export function worth(s: State): number {
   const me = bodyById(s, s.youBody)!;
   let v = 0;
   const depth = me.files.findIndex((f) => f.kind === 'you');
-  // Four files of cover are plenty in a fight; on the way down every one of them counts.
-  v += Math.min(s.entry ? 99 : 4, Math.max(0, depth)) * 3;
+  // Four files of cover are plenty in a fight; on the way down every one counts that the fire will still ask for.
+  v += Math.min(s.entry ? burnsLeft(s, me) : 4, Math.max(0, depth)) * 3;
   if (depth === 0) v -= 6;
   for (const f of me.files) v += FILE_WORTH[f.kind];
   v += HULLS[me.hull].slots * 0.8;
@@ -29,7 +30,9 @@ export function worth(s: State): number {
       const open = b.target === me.id && alongLine(s, b, me.x, me.z, 80)[0]?.id === me.id;
       for (const f of b.files) if (WEAPONS.has(f.kind)) v -= open || (b.target === me.id && f.kind !== 'gun' && f.kind !== 'hook') ? 5 : 2;
     } else if (b.freed) {
-      v += 8 + b.crew / 60;
+      // On the way down a friend is worth what its files buy it, and never more than your own next plate: nobody is saved by half.
+      const burns = s.entry ? burnsLeft(s, b) : 0;
+      v += burns ? 8 * Math.min(1, b.files.length / burns) : 8 + b.crew / 60;
       for (const f of b.files) v += FILE_WORTH[f.kind] * 0.5;
       if (b.ttl !== null) v -= 6;
     } else if (b.target === me.id && has(b, 'engine')) v -= has(b, 'bomb') ? 6 : 3;
@@ -196,13 +199,17 @@ export interface Skill {
   look: number;                    // beats imagined past the end of a move
   noise: number;                   // spread of the judgement, in worth() points
   misses: number;                  // chance that a decision is made without looking ahead at all
+  blind: number;                   // chance to let go although the picture shows the skull
   depth: number;                   // moves planned in a row
 }
 export const SKILLS = {
-  novice: { name: 'novice', sees: [8, 10], look: 2, noise: 24, misses: 0.5, depth: 1 },
-  average: { name: 'average', sees: [10, 14], look: 3, noise: 5, misses: 0.1, depth: 1 },
-  expert: { name: 'expert', sees: [20, 24], look: 3, noise: 1, misses: 0, depth: 2 },
+  novice: { name: 'novice', sees: [8, 10], look: 2, noise: 24, misses: 0.5, blind: 0.15, depth: 1 },
+  average: { name: 'average', sees: [10, 14], look: 3, noise: 5, misses: 0.1, blind: 0.03, depth: 1 },
+  expert: { name: 'expert', sees: [20, 24], look: 3, noise: 1, misses: 0, blind: 0, depth: 2 },
 } as const satisfies Record<string, Skill>;
+
+/** How often somebody who sees the skull looks for another way before giving in. */
+const SECOND_THOUGHTS = 6;
 
 export function human(skill: Skill, seed: number, filter: Filter = () => true): Policy {
   const rng = makeRng(seed);
@@ -216,28 +223,35 @@ export function human(skill: Skill, seed: number, filter: Filter = () => true): 
     const flights = all.filter((a) => a.type === 'fly').slice(0, 4);
     return [...flights, ...all.filter((a) => a.type !== 'fly').slice(0, rng.int(...skill.sees))].filter((a) => filter(s, a));
   };
-  return {
-    name: skill.name, filter,
-    pick(s) {
-      const look = rng.next() < skill.misses ? 0 : skill.look;
-      const judge = (from: State, a: Action, spent: number): { a: Action; s: State; v: number; spent: number } => {
-        const next = resolve(from, a);
-        const total = spent + cost(from, a);
-        return { a, s: next, v: outlook(next, look) - total * 0.15 + wobble(), spent: total };
-      };
-      const wait: Action = { type: 'wait', beats: 1 };
-      const first = [wait, ...minded(s)].map((a) => judge(s, a, 0)).sort((p, q) => q.v - p.v);
-      let best = first[0]!;
-      if (skill.depth > 1) {
-        for (const f of first.slice(0, 4)) {
-          if (f.s.over) continue;
-          for (const a of minded(f.s)) {
-            const then = judge(f.s, a, f.spent);
-            if (then.v > best.v) best = { ...then, a: f.a };
-          }
+  const think = (s: State): Action => {
+    const look = rng.next() < skill.misses ? 0 : skill.look;
+    const judge = (from: State, a: Action, spent: number): { a: Action; s: State; v: number; spent: number } => {
+      const next = resolve(from, a);
+      const total = spent + cost(from, a);
+      return { a, s: next, v: outlook(next, look) - total * 0.15 + wobble(), spent: total };
+    };
+    const wait: Action = { type: 'wait', beats: 1 };
+    const first = [wait, ...minded(s)].map((a) => judge(s, a, 0)).sort((p, q) => q.v - p.v);
+    let best = first[0]!;
+    if (skill.depth > 1) {
+      for (const f of first.slice(0, 4)) {
+        if (f.s.over) continue;
+        for (const a of minded(f.s)) {
+          const then = judge(f.s, a, f.spent);
+          if (then.v > best.v) best = { ...then, a: f.a };
         }
       }
-      return best.a;
+    }
+    return best.a;
+  };
+  return {
+    name: skill.name, filter,
+    // The game draws a skull on a move that kills you before you let go of it, so nearly everybody thinks again.
+    pick(s) {
+      let a = think(s);
+      if (rng.next() < skill.blind) return a;
+      for (let i = 0; i < SECOND_THOUGHTS && resolve(s, a, PREVIEW_AFTER).over === 'dead'; i++) a = think(s);
+      return a;
     },
   };
 }

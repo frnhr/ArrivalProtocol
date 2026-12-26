@@ -78,7 +78,7 @@ export interface State {
   gateAt: number;                  // tick the gate is lit
   waves: Wave[];
   flare: { period: number; next: number; dx: number; dz: number } | null;
-  entry: { next: number; period: number; min: number } | null;
+  entry: { next: number; period: number; min: number; count: number } | null;   // count: burns so far
   mods: Mods;
   over: null | 'dead' | 'jumped';
   events: Event[];                 // drained by whoever drives the ticks
