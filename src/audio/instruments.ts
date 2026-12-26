@@ -168,7 +168,7 @@ export class Band {
     const { ctx } = this;
     const f = hz(midi);
     const carrier = new OscillatorNode(ctx, { frequency: f });
-    const mod = new OscillatorNode(ctx, { frequency: f * ratio });
+    const mod = new OscillatorNode(ctx, { frequency: Math.min(f * ratio, ctx.sampleRate * 0.45) });
     const depth = new GainNode(ctx, { gain: 0 });
     depth.gain.setValueAtTime(f * index * (0.5 + 0.5 * vel), at);
     depth.gain.setTargetAtTime(f * index * 0.06, at, ring * 0.22);

@@ -1,9 +1,11 @@
 import { BEAT, FILES, HULLS } from '../sim/files';
+import { findFile } from '../sim/step';
 import type { Event, FileKind, State } from '../sim/types';
 import type { Sound } from '../game/contracts';
 import type { Band } from './instruments';
 import type { Mixer, Strip } from './mixer';
 import type { SampleBank, SampleName } from './samples';
+import { burning } from './tension';
 import { brightChord, hz, scaleStep, type SceneName } from './theory';
 
 // One sound per thing that can happen. Everything is pitched into the music's key, except the update's own chime, which is
@@ -16,11 +18,16 @@ const enum Rank { Dust, Small, Normal, Big, You }
 interface Voice { source: AudioBufferSourceNode; amp: GainNode; end: number; rank: Rank }
 interface HitOptions { level?: number; rate?: number; pan?: number; rank?: Rank; to?: Strip }
 
+/** When a dead ship's windows go out, in seconds: like fuses in a cellar, not like a drum fill. */
+const DARK = [0.08, 0.27, 0.36, 0.62, 0.99] as const;
+
 const SOFTWARE = (kind: FileKind): boolean => FILES[kind].cls !== 'part';
 
-const UI: Record<Parameters<Sound['ui']>[0], readonly [SampleName, number]> = {
+type UiName = Parameters<Sound['ui']>[0];
+/** One recording and its level. `note` and `clang` are made of several: see `ui`. */
+const UI: Record<Exclude<UiName, 'note' | 'clang'>, readonly [SampleName, number]> = {
   hover: ['uiHover', 0.5], pick: ['uiPick', 0.85], drop: ['uiDrop', 0.9], refuse: ['uiRefuse', 0.6], click: ['uiClick', 1.1],
-  open: ['uiOpen', 0.8], patch: ['uiPatch', 0.9], snap: ['uiSnap', 0.95], count: ['uiCount', 0.8], type: ['uiType', 0.65], note: ['uiPatch', 0.5], clang: ['clang', 0.9],
+  open: ['uiOpen', 0.8], patch: ['uiPatch', 0.9], snap: ['uiSnap', 0.95], count: ['uiCount', 0.8], type: ['uiType', 0.65],
 };
 
 export class Effects {
@@ -38,6 +45,8 @@ export class Effects {
   private digStep = 0;
   private typed = 0;
   private din = { level: 0, at: 0 };
+  /** Lit bombs by file, and how much of the fuse their last tick left. */
+  private readonly fuses = new Map<number, number>();
 
   constructor(private readonly ctx: BaseAudioContext, private readonly mixer: Mixer, private readonly bank: SampleBank, private readonly band: Band) {
     this.near = mixer.strip('fx', { level: 1, send: 0.12 });
@@ -50,6 +59,7 @@ export class Effects {
     this.region = region;
     this.tonic = tonic;
     this.lastX.clear();
+    this.fuses.clear();
     this.digBeat = 0;
   }
 
@@ -130,7 +140,7 @@ export class Effects {
 
   // ------------------------------------------------------------ what happened
 
-  /** Per-frame bookkeeping: positions, and one ratchet tick for every beat of digging. */
+  /** Per-frame bookkeeping: positions, the clockwork of lit bombs, and one ratchet tick for every beat of digging. */
   frame(state: State, at: number): void {
     for (const b of state.bodies) this.lastX.set(b.id, b.x);
     const beat = Math.ceil((state.act?.dig ?? 0) / BEAT);
@@ -139,6 +149,28 @@ export class Effects {
       if (beat === 0) this.digStep = 0;
       this.digBeat = beat;
     }
+    for (const b of state.bodies) for (const f of b.files) if (burning(b, f)) this.fuse(f.id, f.t, at, b.x);
+    if (this.fuses.size) for (const id of this.fuses.keys()) this.douse(id, state, at);
+  }
+
+  /** Once a beat, a third higher each time, and four times as fast in the last one. */
+  private fuse(file: number, left: number, at: number, x: number): void {
+    const beats = left > BEAT ? Math.ceil(left / BEAT) : Math.ceil(left / BEAT * 4) / 4, before = this.fuses.get(file);
+    if (beats === before) return;
+    this.fuses.set(file, beats);
+    if (before !== undefined && beats > before) return;    // time went backwards
+    const last = beats < 1;
+    this.hit('tick', at, { level: last ? 1.3 : 1.7, rate: 2 ** ((8 - 4 * beats) / 12), pan: this.pan(x), rank: Rank.Big });
+  }
+
+  /** A fuse that no longer burns either did its work, and the bang says so, or somebody was quick enough. */
+  private douse(file: number, state: State, at: number): void {
+    const held = findFile(state, file);
+    if (held && burning(held.body, held.file)) return;
+    this.fuses.delete(file);
+    if (!held && state.act?.lifted?.id !== file) return;
+    this.hit('uiOpen', at, { level: 0.8, rate: 0.6, pan: held ? this.pan(held.body.x) : 0 });
+    this.tone(at, hz(this.tonic + 12), hz(this.tonic), 0.22, 0.2, { cut: 1500 });
   }
 
   private ratchet(at: number, body: number, state: State): void {
@@ -287,6 +319,13 @@ export class Effects {
         return;
       case 'steal': {
         const mine = e.from === you;
+        if (e.scoop) {
+          // Your own magnet: a short pull, then something small and bright snaps to the hull. Nobody lost anything.
+          const pan = panOf(e.to) * 0.5;
+          this.tone(at, hz(t - 5), hz(t + 19), 0.07, 0.3, { type: 'triangle', pan: panOf(e.from), panTo: pan, attack: 0.03 });
+          this.hit('clink', at + 0.055, { level: 0.95, rate: hz(t + 31) / 1760, pan, rank: Rank.Big });
+          return;
+        }
         [0, 1, 2].forEach((i) => this.hit('ratchet', at + i * 0.045, { level: 0.6, rate: 1.2 + i * 0.25, pan: panOf(e.from) }));
         this.tone(at + 0.02, 190, 760, 0.24, 0.3, { type: 'sawtooth', cut: 1900, pan: panOf(e.from), panTo: panOf(e.to) });
         this.hit('snap', at + 0.05, { level: mine ? 0.9 : 0.6, pan: panOf(e.from) });
@@ -363,7 +402,23 @@ export class Effects {
         mixer.duck(at, 0.8, 0.8);
         return;
       }
-      case 'lit': case 'sleep': case 'lost': return;
+      case 'lit': {
+        // Struck like a match; the ticks and the hiss follow the state (see `fuse`, and the spark in tension.ts).
+        const pan = panOf(e.body);
+        this.hit('crackle', at, { level: 0.9, rate: 1.9, pan, rank: Rank.Big });
+        this.tone(at, hz(t), hz(t + 19), 0.13, 0.24, { type: 'sawtooth', cut: 3200, pan, attack: 0.02 });
+        return;
+      }
+      case 'sleep': this.hit('windDown', at, { level: 0.95, rate: hz(t - 5) / 220, pan: panOf(e.body), rank: Rank.Big, to: this.far }); return;
+      case 'lost': {
+        const c = this.crowd('lost', at, 2), pan = this.pan(e.x);
+        if (!c) return;
+        // The windows go out one by one: five relays, nothing falling in pitch, nothing that asks for tears.
+        DARK.forEach((s, i) => this.hit('uiClick', c.at + s, { level: (0.75 - i * 0.11) * c.level, rate: 0.55, pan, rank: Rank.Big, to: this.far }));
+        this.hit('sigh', c.at + 0.5, { level: (0.95 + Math.min(0.35, e.crew / 1100)) * c.level, rate: hz(t - 12) / 110, pan: pan * 0.3, rank: Rank.You, to: this.far });
+        mixer.duck(c.at, 0.7, 0.9);
+        return;
+      }
       default: {
         const never: never = e;
         throw new Error(`no sound for ${JSON.stringify(never)}`);
@@ -381,15 +436,36 @@ export class Effects {
     }
   }
 
-  ui(name: Parameters<Sound['ui']>[0], at: number): void {
+  ui(name: UiName, at: number): void {
+    if (name === 'note') return this.note(at);
+    if (name === 'clang') return this.bolt(at);
     const [sample, level] = UI[name];
     // Typing is hundreds of the same key: move the pitch a little so it sounds like a keyboard.
     const rate = name === 'type' ? 0.9 + ((this.typed++ * 5) % 7) * 0.035 : 1;
     this.hit(sample, at, { level, rate, rank: Rank.Small, to: this.clear });
   }
 
+  /** 2.0 has something to say. In key, for once: two bright notes, the second leaning into its pitch, and a wink on top. */
+  private note(at: number): void {
+    const root = this.tonic + brightChord(this.scene, this.region)[0]! + 12, strip = this.clear;
+    this.band.bell(at, root + 4, 0.3, -0.1, 0.35, strip);
+    this.tone(at + 0.1, hz(root + 6), hz(root + 7), 0.1, 0.16, { strip });
+    this.band.bell(at + 0.12, root + 7, 0.42, 0.1, 0.8, strip);
+    this.band.bell(at + 0.24, root + 12, 0.13, 0.25, 0.7, strip);
+  }
+
+  /** A machine bolted onto your hull: the weight, the ring of it, two turns of a wrench. */
+  private bolt(at: number): void {
+    const to = this.clear, rate = hz(this.tonic - 21) / 110;
+    this.hit('chunk', at, { level: 1.1, rate: rate * 2, rank: Rank.Big, to });
+    this.hit('clang', at + 0.01, { level: 0.6, rate: hz(this.tonic - 5) / 233, rank: Rank.Normal, to });
+    this.hit('ratchet', at + 0.17, { level: 0.6, rate: 0.8, rank: Rank.Small, to });
+    this.hit('ratchet', at + 0.27, { level: 0.7, rate: 0.95, rank: Rank.Small, to });
+  }
+
   /** An undo: the last second played backwards, more or less. */
   rewind(at: number): void {
+    this.fuses.clear();
     this.tone(at, 160, 1500, 0.34, 0.3, { type: 'sawtooth', cut: 2600, attack: 0.22 });
     this.hit('whoosh', at, { level: 0.8, rate: 1.7, rank: Rank.Big });
     [0, 1, 2, 3, 4].forEach((i) => this.hit('ratchet', at + i * 0.055, { level: 0.35 + i * 0.07, rate: 1.7 - i * 0.12 }));

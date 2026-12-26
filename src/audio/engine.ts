@@ -20,6 +20,8 @@ const LATENCY = 0.022;
 const LOOKAHEAD = 0.13;
 const FOLLOWS_SIM: ReadonlySet<SceneName> = new Set(['battle', 'boss', 'entry']);
 const FIRST_GUESS = 0.56;          // seconds a beat until the real pace has been measured
+/** Seconds of nothing before a scene's music. After a death the silence is the point, and it is what makes the muzak funny. */
+const HUSH: Partial<Record<SceneName, number>> = { dead: 1.5 };
 
 export class Engine {
   private readonly mixer: Mixer;
@@ -45,9 +47,11 @@ export class Engine {
   private lastFlow = 0;
   private lastFrame = -1;
   private lastTick = 0;
+  private beginAt = Infinity;      // the scene's music starts here: it has been announced and still holds its breath
+  private asleep = false;          // all volumes are down: nothing is followed
   private introUntil = 0;
   private over = false;
-  private readonly mood: Mood = { threat: 0, gateLit: false, heatIn: null };
+  private readonly mood: Mood = { threat: 0, gateLit: false, heatAt: Infinity };
 
   constructor(private readonly ctx: BaseAudioContext, bank: SampleBank) {
     this.mixer = new Mixer(ctx);
@@ -63,11 +67,19 @@ export class Engine {
     if (!follows && name === this.scene && region === this.region) return;
     this.scene = name;
     this.region = region;
-    const tempo = TEMPO[name];
-    this.beatSeconds = tempo ? 60 / tempo : FIRST_GUESS;
     this.tension.release(now);
-    this.score.enter(name, region, now + 0.05, this.beatSeconds);
-    this.effects.enter(name, region, this.score.tonic);
+    this.running = false;
+    const hush = HUSH[name] ?? 0;
+    this.beginAt = now + hush;
+    if (hush) this.score.hush(now); else this.begin(name, now);
+  }
+
+  private begin(name: SceneName, now: number): void {
+    const tempo = TEMPO[name], follows = FOLLOWS_SIM.has(name);
+    this.beginAt = Infinity;
+    this.beatSeconds = tempo ? 60 / tempo : FIRST_GUESS;
+    this.score.enter(name, this.region, now + 0.05, this.beatSeconds);
+    this.effects.enter(name, this.region, this.score.tonic);
     this.anchorTime = now + 0.12;
     this.anchorBeat = 0;
     this.nextStep = 0;
@@ -78,21 +90,24 @@ export class Engine {
     this.stopBeat = follows ? 0 : Infinity;
     this.mood.threat = 0;
     this.mood.gateLit = false;
-    this.mood.heatIn = null;
+    this.mood.heatAt = Infinity;
     this.setOpen(true, now);
     if (follows) {
-      this.score.sting(now + 0.12, this.beatSeconds);
+      if (this.mixer.musicUp) this.score.sting(now + 0.12, this.beatSeconds);
       this.introUntil = now + 0.12 + this.beatSeconds * 3.4;
     }
   }
 
   events(list: readonly Event[], state: State): void {
-    this.effects.events(list, state, this.timeOf(state.tick / BEAT));
+    if (this.mixer.effectsUp) this.effects.events(list, state, this.timeOf(state.tick / BEAT));
   }
 
-  ui(name: Parameters<Sound['ui']>[0]): void { this.effects.ui(name, this.ctx.currentTime); }
+  ui(name: Parameters<Sound['ui']>[0]): void { if (this.mixer.effectsUp) this.effects.ui(name, this.ctx.currentTime); }
 
   setVolume(music: number, effects: number): void { this.mixer.setVolume(music, effects, this.ctx.currentTime); }
+
+  /** Every volume is down and the last fade is over: the context's clock may stop. */
+  get silent(): boolean { return this.mixer.silent; }
 
   /** When a song beat sounds: on the grid while time runs, at once while it does not. */
   private timeOf(beat: number): number {
@@ -116,13 +131,21 @@ export class Engine {
     this.lastFrame = now;
     this.over = s.over !== null;
     if (!this.scene || !FOLLOWS_SIM.has(this.scene)) return;
+    if (this.mixer.silent) { this.asleep = true; return; }
     const paused = f.dt === 0, moving = s.act !== null && !paused;
 
-    if (s.tick < this.lastTick) {                         // an undo: the song goes back with the world
-      this.effects.rewind(now);
-      this.nextStep = Math.ceil(s.tick / BEAT * 4 - 1e-6);
+    const undone = s.tick < this.lastTick;                // the song goes back with the world
+    if (undone || this.asleep) {
+      this.asleep = false;
+      this.running = false;
       this.runFrom = null;
+      this.nextStep = Math.ceil(s.tick / BEAT * 4 - 1e-6);
       this.score.holdChord(this.nextStep, now);
+    }
+    if (undone) {
+      if (this.mixer.effectsUp) this.effects.rewind(now);
+      this.mixer.unduck(now);
+      this.score.wake(now);
     }
     this.lastTick = s.tick;
 
@@ -135,21 +158,26 @@ export class Engine {
     if (open !== this.open && (open || now >= this.introUntil)) {
       const deep = open ? 1 - Math.exp(-(now - this.closedAt) / 0.45) : 0;
       this.setOpen(open, now);
+      if (open) this.score.stir();
       // The longer it was held under, the harder it breaks the surface.
-      if (open && moving) { this.band.hit('slam', now, 0.25 + 0.6 * deep); if (deep > 0.9) this.band.hit('openHat', now, 0.4); }
-      if (!open && !paused) this.band.hit('gulp', now + 0.03, 0.5);
+      if (this.mixer.musicUp) {
+        if (open && moving) { this.band.hit('slam', now, 0.25 + 0.6 * deep); if (deep > 0.9) this.band.hit('openHat', now, 0.4); }
+        if (!open && !paused) this.band.hit('gulp', now + 0.03, 0.5);
+      }
     }
 
-    if (this.over) { this.tension.release(now); return; }
+    if (this.over) {
+      this.tension.release(now);
+      if (s.over === 'dead') this.score.hush(now);
+      return;
+    }
     const p = this.tension.read(s);
     this.mood.threat = p.threat;
     this.mood.gateLit = s.tick >= s.gateAt;
-    this.mood.heatIn = s.entry ? this.heatIn(s.entry.next / BEAT) : null;
+    this.mood.heatAt = s.entry ? s.entry.next / BEAT : Infinity;
     this.tension.frame(s, f.alpha, moving, this.score.tonic, now);
-    this.effects.frame(s, this.timeOf(s.tick / BEAT));
+    if (this.mixer.effectsUp) this.effects.frame(s, this.timeOf(s.tick / BEAT));
   }
-
-  private heatIn(next: number): (beat: number) => number { return (beat) => next - beat; }
 
   /** Keep the song glued to tick + alpha, measuring how long a beat really takes on this machine. */
   private followSim(s: State, alpha: number, moving: boolean, now: number): void {
@@ -178,7 +206,9 @@ export class Engine {
   /** Hand the audio thread everything that sounds within the lookahead. Call it every 25 ms or so. */
   pump(): void {
     const now = this.ctx.currentTime, scene = this.scene;
-    if (!scene) return;
+    this.mixer.sweep(now);
+    if (!scene || this.mixer.silent) return;
+    if (now >= this.beginAt) this.begin(scene, now);
     const follows = FOLLOWS_SIM.has(scene);
     if (follows && now - this.lastFrame > 0.3 && this.running) {
       // The battle stopped sending frames: a cut scene has the picture now.
@@ -193,11 +223,15 @@ export class Engine {
         const at = this.anchorTime + (beat - this.anchorBeat) * this.beatSeconds;
         if (at >= until || beat >= this.stopBeat - 1e-6) break;
         // After a stall, drop what is long past instead of firing it all at once.
-        if (at > now - 0.09) this.score.play(this.nextStep, Math.max(at, now), this.beatSeconds, this.mood);
+        // With the music down only the harmony is kept, so that it comes back in the right place.
+        if (!this.mixer.musicUp) { if (this.nextStep % 16 === 0) this.score.holdChord(this.nextStep, now); }
+        else if (at > now - 0.09) this.score.play(this.nextStep, Math.max(at, now), this.beatSeconds, this.mood);
         this.nextStep++;
       }
     }
-    if (follows && !this.over && now >= this.introUntil) this.tension.heart(now, now + LOOKAHEAD, !this.open);
+    if (!follows || this.over || !this.mixer.musicUp || now < this.introUntil) return;
+    this.tension.heart(now, now + LOOKAHEAD, this.open ? -1 : now - this.closedAt);
+    if (!this.open) this.score.still(Math.max(0, this.nextStep - 1), now, now + LOOKAHEAD);
   }
 }
 
