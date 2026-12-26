@@ -10,7 +10,7 @@ export const EM = { none: 0, tube: 1, beacon: 2, led: 3, screen: 4, reactor: 5, 
 export const MATS: Record<string, M> = {
   paintA: [0, 1.7, 0xb4b1a3, 1, 1, 0.8, 1, 1, 0, 0], paintB: [0, 1.9, 0x6c7770, 1, 1, 0.8, 1, 1, 0, 0], accent: [0, 1.2, 0xa3642c, 1, 1, 0.8, 1, 1, 0, 0],
   hazard: [0, 1.2, 0xb08a34, 1, 1, 0.8, 1.2, 1, 0, 0], crateA: [1, 1.4, 0x7e8468, 1, 1, 1, 1, 1, 0, 0], crateB: [1, 1.5, 0xa09c90, 1, 1, 1, 1, 1, 0, 0],
-  plate: [2, 1.0, 0x8d8d88, 1, 0.9, 1.2, 1.3, 0, 0, 0], walk: [3, 0.75, 0xc8c8c0, 1, 0.9, 1.2, 0.7, 0, 0, 0], deck: [5, 1.6, 0xc4c2ba, 1.25, 0.55, 1, 1.1, 0, 0, 0],
+  plate: [2, 1.0, 0xb6b6b0, 1, 0.35, 1.2, 1.3, 0, 0, 0], walk: [3, 0.75, 0xccccc4, 1, 0.45, 1.2, 0.7, 0, 0, 0], deck: [5, 1.6, 0xc4c2ba, 1.25, 0.55, 1, 1.1, 0, 0, 0],
   steel: [4, 0.8, 0xb4b4b0, 1, 1, 0.8, 0.9, 0, 0, 0], dark: [5, 1.4, 0x5c5d5d, 1.1, 0.7, 1, 0.8, 0, 0, 0], galv: [10, 1.3, 0x9fa3a3, 1, 1, 1, 1, 0, 0, 0], rust: [11, 1.2, 0x9a8f88, 1.1, 0.7, 1, 0.8, 0, 0, 0],
   rubber: [6, 0.6, 0x77777a, 1, 0, 0.7, 0.8, 0, 0, 0], cable: [6, 0.6, 0xb08c6c, 0.8, 0, 0.6, 0.8, 0, 0, 0], strap: [7, 0.3, 0x8a6a3a, 1, 0, 1, 0.5, 0, 0, 0],
   cloth: [7, 0.45, 0xc2beb2, 1, 0, 1, 1, 0, 0, 0], cloth2: [7, 0.4, 0x5e5a4e, 1, 0, 1, 1, 0, 0, 0], plastic: [8, 1.0, 0xa8a598, 1.1, 0, 0.8, 1, 0, 0, 0],
@@ -19,11 +19,13 @@ export const MATS: Record<string, M> = {
   led_g: [8, 1, 0x6fd08c, 1, 0, 0, 0, 0, EM.led, 2.6], led_a: [8, 1, 0xffa040, 1, 0, 0, 0, 0, EM.led, 3], led_b: [8, 1, 0x90b8ff, 1, 0, 0, 0, 0, EM.led, 2.6],
   screen: [8, 0, 0xffffff, 0.5, 0, 0, 0, 0, EM.screen, 1.5], decal: [8, 0, 0xffffff, 1, 0, 0, 0.6, 0, 0, 0], glass: [8, 1, 0x101214, 0.1, 0, 0, 0, 0, 0, 0],
   L12: [12, 0, 0xffffff, 1, 1, 1, 0.5, 0, 0, 0], L13: [13, 0, 0xd8d8d8, 1, 1, 1, 0.6, 0, 0, 0], L14: [14, 0, 0xffffff, 1, 1, 1, 0.6, 0, 0, 0], L15: [15, 0, 0xffffff, 1, 1, 1, 0.6, 0, 0, 0],
-  cap: [5, 2.2, 0x101112, 1.3, 0.2, 0.6, 0.4, 0, 0, 0], status: [8, 1, 0xffffff, 1, 0, 0, 0, 0, EM.status, 5],
+  cap: [5, 0, 0x101112, 1.3, 0.2, 0.6, 0.4, 0, 0, 0], status: [8, 1, 0xffffff, 1, 0, 0, 0, 0, EM.status, 5],
+  hull: [2, 1.6, 0x4a4d50, 1.1, 0.6, 1, 0.8, 0, 0, 0],
 };
 export const MAT_IDS = Object.fromEntries(Object.keys(MATS).map((k, i) => [k, i])) as Record<string, number>;
-export interface Prim { mat: string; pos: Float32Array; nrm: Float32Array; uv: Float32Array; col: Float32Array; idx: Uint32Array }
-export interface Kit { pieces: Map<string, Prim[]>; texA: THREE.DataArrayTexture; texB: THREE.DataArrayTexture; grunge: THREE.Texture; screens: THREE.Texture; decals: THREE.Texture; cookie: THREE.Texture; env: THREE.Texture | null; dispose(): void }
+/** `near`: fewer triangles over the same vertices, for the view from above. */
+export interface Prim { near?: Uint32Array; /** Fewer still, for the lowest quality and the helmet picture. */ mid?: Uint32Array; mat: string; pos: Float32Array; nrm: Float32Array; uv: Float32Array; col: Float32Array; idx: Uint32Array }
+export interface Kit { pieces: Map<string, Prim[]>; /** Coarse whole pieces for shadow maps; indices run through the solid materials of a piece one after another. */ far: Map<string, Uint32Array>; texA: THREE.DataArrayTexture; texB: THREE.DataArrayTexture; grunge: THREE.Texture; screens: THREE.Texture; decals: THREE.Texture; cookie: THREE.Texture; env: THREE.Texture | null; dispose(): void }
 
 async function bitmap(url: string): Promise<ImageBitmap> {
   const r = await fetch(url); if (!r.ok) throw new Error(`${url}: ${r.status}`);
@@ -63,6 +65,15 @@ export async function loadKit(base = 'assets/interior', texSize = 1024): Promise
     for (let i = 0; i < n; i++) { v.fromBufferAttribute(P, i).applyMatrix4(o.matrixWorld).toArray(pr.pos, i * 3); v.fromBufferAttribute(N, i).applyMatrix3(nm).normalize().toArray(pr.nrm, i * 3); pr.uv[i * 2] = U.getX(i); pr.uv[i * 2 + 1] = U.getY(i); pr.col[i * 2] = C.getX(i); pr.col[i * 2 + 1] = C.getY(i); }
     const a = pieces.get(name); if (a) a.push(pr); else pieces.set(name, [pr]); g.dispose();
   });
+  const far = new Map<string, Uint32Array>();
+  try {
+    const r = await fetch(`${base}/kit_lod.bin`), b = r.ok ? await r.arrayBuffer() : null;
+    if (b) {
+      const n = new DataView(b).getUint32(0, true), head = JSON.parse(new TextDecoder().decode(new Uint8Array(b, 4, n))) as Record<string, { near: [number, number][]; mid: [number, number][]; far: [number, number] }>, all = new Uint16Array(b, 4 + n);
+      const cut = ([at, len]: [number, number]): Uint32Array => Uint32Array.from(all.subarray(at, at + len));
+      for (const [name, h] of Object.entries(head)) { const p = pieces.get(name); if (p?.length !== h.near.length) continue; p.forEach((q, i) => { q.near = cut(h.near[i]!); q.mid = cut(h.mid[i]!); }); far.set(name, cut(h.far)); }
+    }
+  } catch (e) { console.warn('interior: no light meshes', e); }
   const screens = screenAtlas(), decals = decalAtlas(), cookie = lampCookie();
-  const kit: Kit = { pieces, texA, texB, grunge: gb, screens, decals, cookie, env: null, dispose() { for (const t of [texA, texB, gb, screens, decals, cookie, kit.env]) t?.dispose(); } }; return kit;
+  const kit: Kit = { pieces, far, texA, texB, grunge: gb, screens, decals, cookie, env: null, dispose() { for (const t of [texA, texB, gb, screens, decals, cookie, kit.env]) t?.dispose(); } }; return kit;
 }

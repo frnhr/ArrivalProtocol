@@ -1,5 +1,5 @@
 import type { DeckHost, DeckUi, Hover, Pick, UiSound } from '../../app/types';
-import { sounds, walkable as walkableFrom } from '../../sim';
+import { rideIn, sounds, walkable as walkableFrom } from '../../sim';
 import type { Action, Event, File, FolderRef, Forecast, Order, State, Tile, Unit } from '../../sim/types';
 import { cls, el, esc, glyph, setHtml } from '../kit';
 import '../kit';
@@ -9,11 +9,11 @@ import {
   cageHtml, breathText, heardText, helmHtml, nearHtml, personHtml, suitKind, tipHtml, topHtml, verbsHtml, type Carry, type Density, type Look, type Verb, type VerbState,
 } from './panels';
 import {
-  actionKey, crew, difference, distance, findFile, folderFiles, folderName, has, inDanger, isLit, isVisible, keyRef, nameOf, near, odds, refKey, roomIdAt, roomName, sameTile, short,
+  actionKey, crew, difference, distance, effect, findFile, folderFiles, folderName, has, inDanger, isLit, isVisible, keyRef, nameOf, near, odds, refKey, roomIdAt, roomName, sameTile, short,
   signedBy, takings, unit, zoneOf, type Near,
 } from './read';
 import { SoundTrace } from './trace';
-import { eventLine } from './words';
+import { eventLine, goalOf, overText } from './words';
 
 const VERBS: readonly Verb[] = ['walk', 'file', 'shoot', 'hold'];
 const DRAG_FROM = 5;
@@ -29,6 +29,11 @@ export function createDeckUi(root: HTMLElement, host: DeckHost): DeckUi {
   box.append(lines);
   const tags = el('div', 'dk-tags', box);
   const top = el('header', 'dk-top', box);
+  const goal = el('button', 'dk-goal', box);
+  goal.type = 'button';
+  goal.dataset.goal = '';
+  const banner = el('div', 'dk-turn', box);
+  banner.setAttribute('role', 'status');
   const log = el('div', 'dk-log', box);
   log.setAttribute('role', 'log');
   const people = el('div', 'dk-people', box);
@@ -87,17 +92,33 @@ export function createDeckUi(root: HTMLElement, host: DeckHost): DeckUi {
   let at = { x: 0, y: 0 };
   let press: { x: number; y: number; kind: 'row' | 'order' | 'stage'; moved: boolean; id: number; button: number; wasHeld: boolean } | null = null;
   let onPane = false;
+  /** A finger hides what is under it: the chip rides higher. */
+  let finger = false;
   let dirty = true;
   let said: { text: string; harm: boolean; age: number }[] = [];
+  /** Folders opened by the pointer: they stay open until it leaves the column, so nothing moves away under the hand. */
+  const opened = new Set<string>();
+  let openNow = new Set<string>();
+  /** The card under the pointer at the right. */
+  let card: string | null = null;
+  /** Where in the chip the hand has it, and the chip as it was in its folder. */
+  let grab: DOMRect | null = null;
+  let gapAt: string | null = null;
+  let landed: number | null = null;
+  let bannerOff = 0;
+  let over_ = false;
+  const calm = matchMedia('(prefers-reduced-motion: reduce)');
   let lineFrom: { near: Near; path: SVGPathElement; dot: SVGCircleElement }[] = [];
 
   let seen: State | null = null;
+  /** The state as far as it has been shown: while a turn is acted out the folders change with each event, not at the end. */
+  let live: State | null = null;
   const forecasts = new Map<string, Forecast>();
   const reasons = new Map<string, string | null>();
   const walkable = new Map<string, { tiles: Tile[]; path(to: Tile): Tile[] | null; free: boolean }>();
 
   const fresh = (): State => {
-    const s = host.state();
+    const s = live && host.busy() ? live : host.state();
     if (s !== seen) { seen = s; forecasts.clear(); reasons.clear(); walkable.clear(); }
     return s;
   };
@@ -125,6 +146,44 @@ export function createDeckUi(root: HTMLElement, host: DeckHost): DeckUi {
     return w;
   };
 
+  function begin(a: Action): void {
+    const s = host.state();
+    live = { ...s, units: s.units.map((u) => ({ ...u, files: [...u.files] })), rooms: s.rooms.map((x) => ({ ...x, files: [...x.files] })), doors: s.doors.map((d) => ({ ...d })), cage: [...s.cage] };
+    const u = 'who' in a ? unit(live, a.who) : undefined;
+    if (u && (a.t === 'file' || a.t === 'shoot' || a.t === 'hold' || a.t === 'order' || (a.t === 'walk' && !walks(u.id).free))) u.ap = Math.max(0, u.ap - 1);
+    if (a.t === 'file') shift(live, a.file, a.to, a.index ?? 0);
+    if (a.t === 'shoot' && u) { u.rounds--; u.ap = 0; }
+  }
+  function shift(s: State, id: number, to: FolderRef, index = 0): void {
+    const from = findFile(s, id);
+    if (!from) return;
+    if (refKey(from.at) === refKey(to) && !index) { if (folderFiles(s, to)?.files[0]?.id === id) return; }
+    for (const f of [...s.units, ...s.rooms]) f.files = f.files.filter((x) => x.id !== id);
+    s.cage = s.cage.filter((x) => x.id !== id);
+    ('cage' in to ? s.cage : folderFiles(s, to)?.files)?.splice(index, 0, from.file);
+  }
+  function follow(e: Event): void {
+    if (!live) return;
+    const u = 'who' in e ? unit(live, e.who) : undefined;
+    switch (e.t) {
+      case 'file': if (!(findFile(live, e.file.id) && e.how === 'move')) shift(live, e.file.id, e.to); break;
+      case 'gone': for (const f of [...live.units, ...live.rooms]) f.files = f.files.filter((x) => x.id !== e.file.id); break;
+      case 'walk': if (u) u.at = e.path[e.path.length - 1] ?? u.at; break;
+      case 'see': if (u) { u.inSight = true; u.found = true; u.last = u.kind === 'standing' ? 'STANDING' : u.kind === 'body' ? 'DEAD' : 'ALIVE'; } break;
+      case 'lost': if (u) { u.inSight = false; u.lastAt = u.at; } break;
+      case 'fall': case 'dead': if (u) { u.kind = 'body'; u.last = 'DEAD'; } break;
+      case 'sign': if (u) { u.kind = 'standing'; u.last = 'STANDING'; } break;
+      case 'back': case 'join': if (u) { u.kind = 'crew'; u.inSight = true; u.last = 'ALIVE'; } break;
+      case 'breath': if (u) u.breath = e.left; break;
+      case 'lamp': if (u) u.lamp = e.on; break;
+      case 'door': { const d = live.doors.find((x) => x.id === e.door); if (d) d.open = e.open; break; }
+      case 'order': live.order = e.order; break;
+      case 'turn': live.turn = e.turn; live.clock = e.clock; break;
+      default: return;
+    }
+    live = { ...live };
+  }
+
   const me = (): Unit | undefined => unit(fresh(), host.selected());
   const ours = (): boolean => !host.busy() && fresh().phase === 'ours';
   const play = (n: UiSound) => host.sound(n);
@@ -149,6 +208,8 @@ export function createDeckUi(root: HTMLElement, host: DeckHost): DeckUi {
 
   function take(file: File, from: string): void {
     carry = { file, from, over: null, index: 0 };
+    grab = box.querySelector(`[data-folder="${CSS.escape(from)}"] [data-file="${file.id}"]`)?.getBoundingClientRect() ?? null;
+    gapAt = null;
     asking = false;
     armed = null;
     bars = new Map();
@@ -186,16 +247,44 @@ export function createDeckUi(root: HTMLElement, host: DeckHost): DeckUi {
     if (!carry) return false;
     const c = carry;
     const ref = key ? keyRef(key) : null;
+    const body = ghost.hidden ? null : ghost.firstElementChild;
+    const chip = body ? { html: body.innerHTML, r: body.getBoundingClientRect() } : null;
+    const home = rowRect(c.from, `[data-file="${c.file.id}"], .is-out`);
+    const hole = key ? rowRect(key, '.is-in') : null;
     letGo();
-    if (!ref) return false;
+    if (!ref) { fly(chip, home); return false; }
     const m = moveOf(c.file.id, ref, key === c.from ? index : 0);
-    if (m.why !== null && key === c.from) return false;
-    if (m.why !== null) { say(sentence(m.why), false); play('deny'); return false; }
-    play('drop');
+    if (m.why !== null && key === c.from) { fly(chip, home); return false; }
+    if (m.why !== null) { fly(chip, home); say(sentence(m.why), false); play('deny'); return false; }
+    landed = c.file.id;
+    fly(chip, hole ?? null);
+    setTimeout(() => play('drop'), calm.matches || !hole ? 0 : 80);
     void act(m.action);
     return true;
   }
+  const rowRect = (key: string, what: string): DOMRect | null => box.querySelector(`[data-folder="${CSS.escape(key)}"] ${what}`)?.getBoundingClientRect() ?? null;
+  /** The chip goes from the hand to a row and is gone. */
+  function fly(chip: { html: string; r: DOMRect } | null, to: DOMRect | null): void {
+    if (!chip || !to || calm.matches) return;
+    const o = box.getBoundingClientRect();
+    const e = el('div', 'dk-chip', box);
+    e.innerHTML = chip.html;
+    e.style.width = `${chip.r.width}px`;
+    const p = (q: DOMRect): string => `translate(${q.left - o.left}px, ${q.top - o.top}px)`;
+    e.animate([{ transform: p(chip.r), opacity: 1 }, { transform: p(to), opacity: 1, offset: 0.9 }, { transform: p(to), opacity: 0 }], { duration: 110, easing: 'cubic-bezier(.3,0,.2,1)' }).finished.finally(() => e.remove()).catch(() => undefined);
+  }
 
+  /** The thing under the pointer; the door a hand is on is caught a little beside it as well. */
+  function pickAt(x: number, y: number): Pick {
+    const p = host.pick(x, y), m = me();
+    if (p || !m) return p;
+    for (const n of near(fresh(), m)) {
+      if (!n.door) continue;
+      const q = host.project({ t: 'door', id: n.door });
+      if (q && Math.hypot(q.x - x, (q.y - y) * 0.6) < 44) return { t: 'door', id: n.door };
+    }
+    return null;
+  }
   const refOfPick = (p: Pick): FolderRef | null => {
     const s = fresh();
     if (!p) return null;
@@ -216,14 +305,28 @@ export function createDeckUi(root: HTMLElement, host: DeckHost): DeckUi {
   async function act(a: Action): Promise<void> {
     if (!ours()) return;
     const w = why(a);
-    if (w !== null) { say(sentence(w), false); play('deny'); return; }
+    if (w !== null) {
+      const u = a.t === 'walk' ? unit(fresh(), a.who) : undefined;
+      const far = u && u.ap > 0 ? walks(u.id).tiles.reduce((n, t) => Math.max(n, (walks(u.id).path(t)?.length ?? 1) - 1), 0) : 0;
+      say(u && w.startsWith('Too far') ? `Too far. ${short(u.name)} walks ${far} tiles.` : u && u.ap < 1 ? `${short(u.name)} has no actions left.` : sentence(w), false);
+      play('deny');
+      return;
+    }
     asking = false;
     armed = null;
     trying = null;
     cursor = null;
     letGo();
-    await host.act(a);
+    begin(a);
+    said = [];
+    try { await host.act(a); } finally { live = null; ended = performance.now(); }
     const s = fresh();
+    const m = unit(s, host.selected());
+    // Whoever is done hands over to the next who is not.
+    if (a.t !== 'end' && s.phase === 'ours' && m && m.ap < 1 && m.free < 1) {
+      const next = crew(s).find((u) => u.ap > 0);
+      if (next) { host.select(next.id); verb = 'walk'; aim = null; }
+    }
     if (aim && !unit(s, aim)) aim = null;
     if (verb === 'shoot' && aim && unit(s, aim)?.kind !== 'standing') { aim = null; verb = 'walk'; }
     redraw();
@@ -231,12 +334,16 @@ export function createDeckUi(root: HTMLElement, host: DeckHost): DeckUi {
 
   function select(id: string): void {
     if (id === host.selected()) return;
+    const was = host.selected();
+    if (was && onColumn()) opened.add(was);
     host.select(id);
     play('key');
     trying = null; cursor = null; armed = null; aim = null; asking = false;
     if (verb !== 'walk') verb = 'walk';
     redraw();
   }
+
+  const onColumn = (): boolean => at.x < people.offsetLeft + people.offsetWidth + 10 && at.y > people.offsetTop - 8 && at.y < people.offsetTop + people.offsetHeight + 8;
 
   const targets = (): Unit[] => {
     const s = fresh();
@@ -257,7 +364,7 @@ export function createDeckUi(root: HTMLElement, host: DeckHost): DeckUi {
     const spent = m.ap < 1;
     return {
       walk: { why: w ? null : spent ? 'No actions left' : 'No way', note: walks(m.id).free && m.ap < 1 ? `${Math.floor(m.free)} free steps` : `${w} tiles` },
-      file: { why: spent ? 'No actions left' : null, note: '1 file, 1 action' },
+      file: { why: spent ? 'No actions left' : null, note: '1 action' },
       shoot: { why: best ? null : m.rounds < 1 ? 'No rounds left' : spent ? 'No actions left' : targets().length ? shotWhy(targets()[0]) : 'Nobody in sight', note: best ? `${short(best.name)}, ${odds(s, m, best)}%` : '' },
       hold: { why: why({ t: 'hold', who: m.id }), note: armed === 'hold' ? 'press again' : '1 round' },
     };
@@ -351,7 +458,7 @@ export function createDeckUi(root: HTMLElement, host: DeckHost): DeckUi {
     const f = e?.closest<HTMLElement>('[data-folder]');
     if (f && box.contains(f)) return f.dataset.folder ?? null;
     if (e !== stage) return null;
-    const ref = refOfPick(host.pick(x, y));
+    const ref = refOfPick(pickAt(x, y));
     return ref ? refKey(ref) : null;
   };
 
@@ -382,22 +489,35 @@ export function createDeckUi(root: HTMLElement, host: DeckHost): DeckUi {
         line = m.why ? sentence(m.why) : `To ${folderName(s, ref)}, ${carry.index ? `place ${carry.index + 1}` : 'on top'}. ${hand ? `${short(hand.name)}, 1 action.` : ''}`;
       }
     } else line = overSlot ? 'Into the helm. Not sent until you confirm.' : '';
-    ghost.className = cls('dk-ghost', barred && 'is-barred');
+    const first = ghost.hidden;
+    ghost.className = cls('dk-ghost', barred && 'is-barred', !!line && !barred && 'is-set');
     setHtml(ghost, `<div>${glyph(held)}<span>${held}</span></div>${line ? `<p>${esc(line)}</p>` : ''}`);
     ghost.hidden = false;
-    const w = ghost.offsetWidth;
-    // Beside the folder, so that the rows it changes stay readable.
+    const [chip, note] = [ghost.firstElementChild as HTMLElement, ghost.children[1] as HTMLElement | undefined];
     const colL = people.offsetLeft + people.offsetWidth;
     const colR = nearBox.offsetLeft;
-    const x = at.x < colL ? Math.max(at.x + 12, colL + 8) : at.x > colR ? colR - w - 8 : Math.min(at.x + 12, colR - w - 8);
-    ghost.style.transform = `translate(${Math.round(x)}px, ${Math.round(Math.min(at.y - 8, box.clientHeight - ghost.offsetHeight - 4))}px)`;
+    const [w, h] = [chip.offsetWidth, chip.offsetHeight];
+    // In the hand, a little above it. The words stand beside the folder, so that the rows they are about stay readable.
+    const x = Math.round(Math.max(4, Math.min(at.x - 18, box.clientWidth - w - 4)));
+    const y = Math.round(Math.max(4, Math.min(at.y - h - (finger ? 30 : 3), box.clientHeight - h - 4)));
+    ghost.style.transform = `translate(${x}px, ${y}px)`;
+    if (note) {
+      const nw = note.offsetWidth;
+      const nx = helmOpen ? x + w + 8 : at.x < colL ? colL + 10 : at.x > colR ? colR - nw - 26 : Math.min(x + w + 8, colR - nw - 26);
+      note.style.transform = `translateX(${Math.round(nx - x)}px)`;
+    }
+    if (first && grab && !calm.matches) {
+      const o = box.getBoundingClientRect();
+      chip.animate([{ transform: `translate(${grab.left - o.left - x}px, ${grab.top - o.top - y}px)`, boxShadow: '0 0 0 rgb(0 0 0 / 0)' }, { transform: 'none' }], { duration: 90, easing: 'ease-out' });
+    }
   }
 
   function hoverStage(): void {
     const s = fresh();
     const m = me();
-    over = onPane ? null : host.pick(at.x, at.y);
+    over = onPane ? null : pickAt(at.x, at.y);
     if (over?.t === 'unit') { const u = unit(s, over.id); if (!u || !isVisible(u)) over = null; }
+    stage.style.cursor = over && over.t !== 'tile' && !carry ? 'pointer' : '';
     if (carry || !ours()) { redraw(); return; }
     let next: Action | null = null;
     if (m && over && verb === 'walk') {
@@ -416,9 +536,11 @@ export function createDeckUi(root: HTMLElement, host: DeckHost): DeckUi {
     const s = fresh();
     const m = me();
     if (host.busy()) { host.skip?.(); return; }
+    // The last of the clicks that hurried the playback is not an order.
+    if (performance.now() - ended < 350) return;
     if (carry) { dropOn(keyUnder(at.x, at.y)); return; }
-    over = host.pick(at.x, at.y);
-    if (!over) return;
+    over = pickAt(at.x, at.y);
+    if (!over) { say('Nothing there that the desk can see. Click a marked tile.', false); play('deny'); return; }
     if (over.t === 'helm') { openHelm(true); return; }
     if (over.t === 'unit') {
       const u = unit(s, over.id);
@@ -440,6 +562,7 @@ export function createDeckUi(root: HTMLElement, host: DeckHost): DeckUi {
   function onDown(e: PointerEvent): void {
     if (!root.isConnected || press) return;
     at = { x: e.clientX, y: e.clientY };
+    finger = e.pointerType === 'touch';
     const t = e.target as Element;
     const row = t.closest<HTMLElement>('[data-file]');
     const order = t.closest<HTMLElement>('[data-order]');
@@ -465,6 +588,7 @@ export function createDeckUi(root: HTMLElement, host: DeckHost): DeckUi {
       return;
     }
     if (t === stage) {
+      if (host.busy()) e.preventDefault();
       if (document.activeElement instanceof HTMLElement && box.contains(document.activeElement)) document.activeElement.blur();
       if (helmOpen) { openHelm(false); return; }
       press = { x: at.x, y: at.y, kind: 'stage', moved: false, id: e.pointerId, button: e.button, wasHeld: false };
@@ -477,6 +601,7 @@ export function createDeckUi(root: HTMLElement, host: DeckHost): DeckUi {
     at = { x: e.clientX, y: e.clientY };
     const t = document.elementFromPoint(at.x, at.y);
     onPane = t !== stage;
+    hoverCards(t);
     if (press && !press.moved && Math.hypot(at.x - press.x, at.y - press.y) > DRAG_FROM) press.moved = true;
     if (press?.kind === 'stage') { if (press.moved) host.pan?.(dx, dy); return; }
     if (carry) { const k = keyUnder(at.x, at.y); target(k, k === carry.from ? placeUnder(at.x, at.y) : 0); drawGhost(); return; }
@@ -501,6 +626,22 @@ export function createDeckUi(root: HTMLElement, host: DeckHost): DeckUi {
     }
     if (p.moved) putOrder(overSlot ? heldOrder : null);
     else if (p.wasHeld) putOrder(null);
+  }
+
+  let resting: string | undefined;
+  let rest = 0;
+  function hoverCards(t: Element | null): void {
+    const f = t?.closest<HTMLElement>('[data-folder]');
+    const c = f && nearBox.contains(f) ? f.dataset.folder ?? null : null;
+    if (c !== card) { card = c; redraw(); }
+    const p = f && people.contains(f) ? f.dataset.folder?.slice(5) : undefined;
+    // A folder opens when the pointer rests on it, not when it passes; with a file in the hand nothing may move, so it stays shut.
+    if (p !== resting) {
+      resting = p;
+      clearTimeout(rest);
+      if (p && !carry && !opened.has(p)) rest = window.setTimeout(() => { if (resting !== p || carry || press) return; opened.add(p); if (!openNow.has(p)) redraw(); }, 170);
+    }
+    if (!p && opened.size && !carry && !onColumn()) { opened.clear(); redraw(); }
   }
 
   let paneAction = '';
@@ -548,6 +689,7 @@ export function createDeckUi(root: HTMLElement, host: DeckHost): DeckUi {
     }
     if (d.close !== undefined) { openHelm(false); return; }
     if (d.manifest !== undefined) { openHelm(!helmOpen); return; }
+    if (d.goal !== undefined) { if (!fresh().order && (orderBy('dock').who || orderBy('burn').who)) { openHelm(true); return; } const g = goalOf(fresh()).at; if (g) { play('key'); host.focus(g); } return; }
     if (d.menu !== undefined) { host.menu(); return; }
     if (d.lamp !== undefined) { lamp(d.lamp); return; }
     if (d.door !== undefined) { const m = me(); if (m) void act({ t: 'door', who: m.id, door: d.door }); return; }
@@ -753,16 +895,18 @@ export function createDeckUi(root: HTMLElement, host: DeckHost): DeckUi {
   /** What happens if nothing is done, or what the hovered deed changes. */
   function foreHtml(s: State, now: Forecast, then: Forecast | null): string {
     const m = me();
-    if (host.busy() || s.phase !== 'ours') return theirs ? '<i>THEIR TURN</i>' : '';
+    if (host.busy() || s.phase !== 'ours') return theirs ? '<i>THEIR TURN</i><span class="k-dim">They move. Click to hurry.</span>' : '';
     if (asking) {
       const idle = crew(s).filter((u) => u.ap > 0).map((u) => `${short(u.name)} ${u.ap}`);
-      return `<i>ACTIONS LEFT</i><span>${esc(idle.join(', '))}.</span> <span class="is-harm">${esc(doing(s, now))}</span> Space again ends the turn.`;
+      return `<i>ACTIONS LEFT</i><span>${esc(idle.join(', '))}.</span> <span class="is-harm">${esc(doing(s, now))}</span> Press again to end the turn.`;
     }
     if (carry && !trying) return `<i>MOVE</i>${esc(carry.file.kind)}: ${carry.over ? '' : 'choose a folder. Outlined ones can take it. Esc puts it back.'}`;
     if (trying && then) {
       const d = difference(s, now, then);
       const what = trying.t === 'walk' ? walkText(trying.who, trying.to) : trying.t === 'shoot' ? `SHOOT ${short(nameOf(s, trying.target))}, ${m ? odds(s, m, unit(s, trying.target)!) : 0}%, ${heardText(s, m)}` : trying.t === 'file' ? 'MOVE' : trying.t.toUpperCase();
       const lead = then.ifHit ? 'If it hits: ' : '';
+      const does = trying.t === 'file' ? effect(s, trying.file, trying.to) : '';
+      if (does) return `<i>MOVE</i>${esc(does)} ${d.map((x) => `<span class="${x.better ? 'is-change' : 'is-harm'}">${esc(x.text)}</span>`).join(' ')}`;
       return `<i>${esc(what)}</i>${d.length ? lead + d.map((x) => `<span class="${x.better ? 'is-change' : 'is-harm'}">${esc(x.text)}</span>`).join(' ') : `<span class="k-dim">${lead}No change to what they do next.</span>`}`;
     }
     if (verb === 'shoot') return '<i>SHOOT</i>Choose a suit. Click again to fire.';
@@ -771,7 +915,8 @@ export function createDeckUi(root: HTMLElement, host: DeckHost): DeckUi {
   }
   function walkText(who: string, to: Tile): string {
     const p = walks(who).path(to);
-    return p ? `WALK, ${p.length - (p[0] && sameTile(p[0], unit(fresh(), who)?.at ?? to) ? 1 : 0)} tiles` : 'WALK';
+    const n = p ? p.length - (p[0] && sameTile(p[0], unit(fresh(), who)?.at ?? to) ? 1 : 0) : 0;
+    return n ? `WALK, ${n} tile${n === 1 ? '' : 's'}` : 'WALK';
   }
   function doing(s: State, f: Forecast): string {
     const out: string[] = [];
@@ -784,6 +929,8 @@ export function createDeckUi(root: HTMLElement, host: DeckHost): DeckUi {
       if (c !== undefined) out.push(`${short(u.name)} has ${c} turn${c === 1 ? '' : 's'} of air.`);
     }
     if (out.length) return out.join(' ');
+    const comes = f.threats.filter((t) => t.victim && !t.takes.length && !t.signs && t.path.length > 1);
+    if (comes.length) return comes.map((t) => `${short(nameOf(s, t.by))} walks up to ${short(nameOf(s, t.victim))}.`).join(' ');
     const known = s.units.some((u) => u.kind === 'standing' && isVisible(u));
     return known ? 'No standing suit in sight reaches your people.' : 'No standing suit in sight.';
   }
@@ -800,35 +947,83 @@ export function createDeckUi(root: HTMLElement, host: DeckHost): DeckUi {
     const then = trying && !busy ? forecast(trying) : null;
     const l: Look = { s, selected: host.selected(), verb, carry, now, then, bars };
 
-    setHtml(top, topHtml(s, w < (s.sunCycle && s.deck.windows.length ? 1600 : 1360)));
+    box.classList.toggle('is-theirs', theirs && busy);
+    const g = goalOf(s);
+    setHtml(goal, `<b>${esc(g.lead)}</b><span>${esc(g.rest)}</span>`);
+    setHtml(top, topHtml(s, theirs && busy, w < (s.sunCycle && s.deck.windows.length ? 1720 : 1480)));
     const team = crew(s);
-    const density: Density = team.length <= 3 ? 'open' : team.length === 4 && h > 660 ? 'tight' : 'strip';
-    setHtml(people, team.map((u) => personHtml(l, u, density, busy ? 'Not now.' : !has(u.files, 'light') ? 'No light in the suit.' : why({ t: 'lamp', who: u.id, on: !u.lamp }))).join(''));
+    const open: Density = h > 660 || team.length <= 3 ? team.length <= 3 && h >= 800 ? 'open' : 'tight' : 'tight';
+    const danger = (u: Unit): boolean => [now, then].some((f) => !!f && (takings(f, u.id).length > 0 || !!signedBy(f, u.id) || f.choking[u.id] !== undefined)) || u.breath !== null || has(u.files, 'lock') || u.hold;
+    // While a turn is played, or a file is in the hand, nothing closes and only the pointer opens.
+    openNow = new Set(team.filter((u) => u.id === host.selected() || opened.has(u.id) || (busy || carry ? openNow.has(u.id) : danger(u))).map((u) => u.id));
+    steady(people, team.map((u) => personHtml(l, u, openNow.has(u.id) ? open : 'strip', busy ? 'Not now.' : !has(u.files, 'light') ? 'No light in the suit.' : why({ t: 'lamp', who: u.id, on: !u.lamp }))).join(''));
 
     const reach = m ? near(s, m) : [];
     let shown = reach.slice(0, 4);
     const hot = over?.t === 'unit' ? over.id : aim;
     const extra = hot && !shown.some((n) => 'unit' in n.ref && n.ref.unit === hot) ? reach.find((n) => 'unit' in n.ref && n.ref.unit === hot) : undefined;
     if (extra) shown = [...shown.slice(0, 3), extra];
-    const isHot = (n: Near) => !carry && (('unit' in n.ref && n.ref.unit === hot) || (over?.t === 'door' && n.door === over.id));
+    const isHot = (n: Near) => !carry && (card === refKey(n.ref) || ('unit' in n.ref && n.ref.unit === hot) || (over?.t === 'door' && n.door === over.id));
     const hidden = reach.length - shown.length;
-    setHtml(nearBox, shown.map((n) => nearHtml(l, m, n, n.door && m ? why({ t: 'door', who: m.id, door: n.door }) : null, isHot(n))).join('')
+    steady(nearBox, shown.map((n) => nearHtml(l, m, n, n.door && m ? why({ t: 'door', who: m.id, door: n.door }) : null, isHot(n))).join('')
       + (s.cageSlots ? cageHtml(l) : '') + (hidden > 0 ? `<div class="dk-more">${hidden} more in reach. Point at it.</div>` : ''));
+    // Only what fits: first the helmet picture goes, then the small print.
+    if (!carry) {
+      box.classList.remove('is-long', 'is-packed');
+      const low = nearBox.offsetTop + nearBox.offsetHeight + 8;
+      box.classList.toggle('is-long', low > h - 12 - 24 - (h < 800 ? 114 : 144));
+      box.classList.toggle('is-packed', low > h - 44);
+    }
     drawLinks(shown, isHot);
+    openGap();
 
     const vs = verbStates();
     const ap = team.reduce((a, u) => a + u.ap, 0);
-    setHtml(verbs, verbsHtml({ verb: carry ? 'file' : verb, verbs: vs, end: `${ap} action${ap === 1 ? '' : 's'} left`, asking, busy: busy || s.phase !== 'ours', canEnd: why({ t: 'end' }) === null, undo: !!host.undo && !busy, ride: s.order === 'dock' && why({ t: 'ride' }) === null, hold: s.rules.hold }));
+    setHtml(verbs, verbsHtml({ verb: carry ? 'file' : verb, verbs: vs, end: ap ? `${ap} action${ap === 1 ? '' : 's'} left` : 'all actions used', asking, theirs: theirs && busy, ready: !busy && ap === 0, busy: busy || s.phase !== 'ours', canEnd: why({ t: 'end' }) === null, undo: !!host.undo && !busy, helm: !busy && !s.order && (orderBy('dock').who !== null || orderBy('burn').who !== null), ride: s.order === 'dock' && why({ t: 'ride' }) === null, rideIn: s.order === 'dock' ? rideIn(s) : 0, hold: s.rules.hold }));
     setHtml(fore, foreHtml(s, now, then));
     trace.sync(s, sounds(s).map((x) => x.room));
     paper.setAttribute('aria-label', trace.text());
     drawHelmet(s, m);
     drawHelm();
-    drawTags(s, now);
+    drawTags(s, now, shown);
     drawTip(l, m, shown);
     drawGhost();
     drawLog();
     tell(s, m, now, then);
+  }
+
+  /** Draws a column again without moving the folder that is under the pointer. */
+  function steady(e: HTMLElement, html: string): void {
+    const inside = at.x >= e.offsetLeft && at.x <= e.offsetLeft + e.offsetWidth;
+    const f = inside ? document.elementFromPoint(at.x, at.y)?.closest<HTMLElement>('[data-folder]') : null;
+    const key = f && e.contains(f) ? f.dataset.folder! : null;
+    const was = key ? f!.getBoundingClientRect().top : 0;
+    const by = Number(e.dataset.by ?? 0);
+    let next = key ? by : 0;
+    if (setHtml(e, html) && key) {
+      const now = e.querySelector(`[data-folder="${CSS.escape(key)}"]`)?.getBoundingClientRect().top;
+      if (now !== undefined) next = by + was - now;
+    }
+    if (next !== by) { e.dataset.by = String(next); e.style.transform = next ? `translateY(${next}px)` : ''; }
+  }
+
+  /** The rows make room for the file above them, and the one that has just been put down shows it. */
+  function openGap(): void {
+    const now = carry?.over ? `${carry.over}/${carry.index}` : null;
+    if (now !== gapAt) {
+      gapAt = now;
+      const hole = now && !calm.matches ? box.querySelector<HTMLElement>(`[data-folder="${CSS.escape(carry!.over!)}"] .k-row.is-in`) : null;
+      if (hole) {
+        const strip = !!hole.closest('.is-strip');
+        const from = strip ? `translateX(${-hole.offsetWidth}px)` : `translateY(${-hole.offsetHeight}px)`;
+        for (let e = hole.nextElementSibling; e; e = e.nextElementSibling) e.animate([{ transform: from }, { transform: 'none' }], { duration: 110, easing: 'cubic-bezier(.2,.7,.2,1)' });
+      }
+    }
+    if (landed !== null && host.busy()) {
+      const e = box.querySelector<HTMLElement>(`[data-file="${landed}"]`);
+      landed = null;
+      if (e && !calm.matches) e.animate([{ background: 'rgba(216,218,211,.0)' }, { background: 'rgba(216,218,211,.34)', offset: 0.25 }, { background: 'rgba(216,218,211,0)' }], { duration: 420, easing: 'ease-out' });
+    }
   }
 
   function drawHelmet(s: State, m: Unit | undefined): void {
@@ -840,11 +1035,13 @@ export function createDeckUi(root: HTMLElement, host: DeckHost): DeckUi {
 
   function drawLinks(shown: Near[], isHot: (n: Near) => boolean): void {
     lines.replaceChildren();
-    lineFrom = shown.filter((n) => n.how !== 'camera').map((n) => {
+    const moving = (n: Near) => !!carry && (carry.over === refKey(n.ref) || carry.from === refKey(n.ref));
+    const focus = document.activeElement?.closest<HTMLElement>('.dk-near [data-folder]')?.dataset.folder;
+    lineFrom = shown.filter((n) => moving(n) || isHot(n) || (!carry && focus === refKey(n.ref))).map((n) => {
       const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
       const dot = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
       dot.setAttribute('r', '2');
-      if (carry?.over === refKey(n.ref) || (carry && carry.from === refKey(n.ref))) path.setAttribute('class', 'is-moving');
+      if (moving(n)) path.setAttribute('class', 'is-moving');
       else if (isHot(n)) path.setAttribute('class', 'is-hot');
       lines.append(path, dot);
       return { near: n, path, dot };
@@ -884,7 +1081,7 @@ export function createDeckUi(root: HTMLElement, host: DeckHost): DeckUi {
   }
 
   const tagOf = new Map<string, { e: HTMLElement; at: Pick }>();
-  function drawTags(s: State, now: Forecast): void {
+  function drawTags(s: State, now: Forecast, shown: Near[]): void {
     const live = new Set<string>();
     const put = (id: string, at: Pick, text: string, name: string) => {
       live.add(id);
@@ -898,16 +1095,40 @@ export function createDeckUi(root: HTMLElement, host: DeckHost): DeckUi {
       if (!isVisible(u)) continue;
       const threat = now.threats.find((t) => t.by === u.id && t.victim && (t.takes.length || t.signs));
       const text = u.kind === 'crew' ? short(u.name) : u.kind === 'standing' ? `${short(u.name)}, ${suitKind(u)}${threat?.victim ? `, reaches ${short(nameOf(s, threat.victim))}` : ''}` : `${short(u.name)}, ${suitKind(u)}`;
-      put(u.id, { t: 'unit', id: u.id }, text, cls(u.id === host.selected() && 'is-picked', threat && 'is-harm'));
+      put(u.id, { t: 'unit', id: u.id }, text, cls(u.id === host.selected() && 'is-picked', threat && 'is-harm', shown.some((n) => 'unit' in n.ref && n.ref.unit === u.id) && 'is-near', card === `unit:${u.id}` && 'is-hot'));
     }
+    for (const n of shown) if ('room' in n.ref && n.how !== 'camera') put(`room:${n.ref.room}`, objectOf(s, n), roomName(s, n.ref.room), cls('is-room', card === refKey(n.ref) && 'is-hot'));
+    const g = goalOf(s);
+    if (g.at && g.mark && !host.busy()) put('goal', g.at, g.mark, 'is-goal');
     for (const x of s.lost) if (!unit(s, x.unit)?.inSight) put(`lost:${x.unit}`, { t: 'tile', at: x.at }, `${short(nameOf(s, x.unit))}, seen turn ${x.turn}`, 'is-lost');
     for (const [id, t] of tagOf) if (!live.has(id)) { t.e.remove(); tagOf.delete(id); }
+  }
+  /** Where a tile off the screen would be, from the ground around the selected person. */
+  function guess(of: Pick): { x: number; y: number; behind: boolean } | null {
+    const s = fresh(), m = me();
+    const to = of?.t === 'helm' ? s.deck.helm : of?.t === 'tile' ? of.at : null;
+    if (!m || !to) return null;
+    const [x, y] = m.at, spot = (at: Tile) => host.project({ t: 'tile', at });
+    const [o, a, b, c, d] = [spot(m.at), spot([x + 1, y]), spot([x - 1, y]), spot([x, y + 1]), spot([x, y - 1])];
+    if (!o) return null;
+    const ex = a ? [a.x - o.x, a.y - o.y] : b ? [o.x - b.x, o.y - b.y] : [0, 0], ey = c ? [c.x - o.x, c.y - o.y] : d ? [o.x - d.x, o.y - d.y] : [0, 0];
+    const [dx, dy] = [to[0] - x, to[1] - y];
+    return { x: o.x + dx * ex[0]! + dy * ey[0]!, y: o.y + dx * ex[1]! + dy * ey[1]!, behind: false };
   }
   function placeTags(): void {
     const colR = nearBox.offsetLeft;
     const colL = people.offsetLeft + people.offsetWidth;
     const set: { x: number; y: number; w: number }[] = [];
-    const list = [...tagOf.values()].map((t) => ({ t, p: host.project(t.at) })).sort((a, b) => (b.p?.y ?? 0) - (a.p?.y ?? 0));
+    const [loX, hiX, loY, hiY] = [colL + 8, colR - 26, 128, foot.offsetTop - 44];
+    const list = [...tagOf.entries()].map(([id, t]) => {
+      const p = host.project(t.at) ?? (id === 'goal' ? guess(t.at) : null);
+      if (id !== 'goal') return { t, p };
+      // Where to go is always on the screen: at the edge, with a mark for the side, when the place itself is not.
+      const away = !p || p.behind || p.x < loX || p.x > hiX || p.y < loY || p.y > hiY;
+      t.e.classList.toggle('is-left', away && !!p && p.x < (loX + hiX) / 2);
+      t.e.classList.toggle('is-right', away && (!p || p.x >= (loX + hiX) / 2));
+      return { t, p: p && away ? { behind: false, x: Math.max(loX, Math.min(hiX, p.x)), y: Math.max(loY, Math.min(hiY, p.y)) } : p };
+    }).sort((a, b) => (b.p?.y ?? 0) - (a.p?.y ?? 0));
     for (const { t, p } of list) {
       const show = !!p && !p.behind && p.x > colL && p.x < colR && p.y > 40 && p.y < box.clientHeight;
       t.e.style.visibility = show ? '' : 'hidden';
@@ -959,7 +1180,17 @@ export function createDeckUi(root: HTMLElement, host: DeckHost): DeckUi {
     };
     host.hover(h);
   }
+  let still = 0;
+  let ended = 0;
   let toldState: State | null = null;
+
+  /** Two or three words in the middle: whose turn it is, or what has been ordered. */
+  function announce(text: string, more = '', hold = 1500): void {
+    clearTimeout(bannerOff);
+    banner.innerHTML = `<b>${esc(text)}</b>${more ? `<span>${esc(more)}</span>` : ''}`;
+    banner.classList.add('is-on');
+    if (hold) bannerOff = window.setTimeout(() => banner.classList.remove('is-on'), hold);
+  }
 
   const wake = window.setInterval(() => { for (const l of said) l.age += 0.5; if (said.some((l) => l.age > LOG_SECONDS)) { said = said.filter((l) => l.age <= LOG_SECONDS); drawLog(); } }, 500);
 
@@ -967,12 +1198,13 @@ export function createDeckUi(root: HTMLElement, host: DeckHost): DeckUi {
     sync(): void {
       const s = fresh();
       if (carry && !findFile(s, carry.file.id)) letGo();
-      if (s.phase === 'over') openHelm(false);
+      if (s.phase === 'over') { openHelm(false); if (!over_ && s.result) { over_ = true; const x = overText(s, s.result); announce(x.lead, x.rest, 0); box.classList.add('is-over'); } }
       redraw();
     },
     event(e: Event): void {
-      const s = host.state();
-      const line = eventLine(s, e);
+      const line = eventLine(fresh(), e);
+      follow(e);
+      const s = fresh();
       if (line) { say(line.text, line.harm ?? false); }
       if (e.t === 'hear') trace.hear([e.room], 0.62);
       if (e.t === 'shot') {
@@ -980,11 +1212,19 @@ export function createDeckUi(root: HTMLElement, host: DeckHost): DeckUi {
         if (from) trace.hear(zoneOf(s, from), 1, 'shot');
       }
       if (e.t === 'turn' && e.whose === 'theirs') trace.clear();
-      if (e.t === 'turn') { theirs = e.whose === 'theirs'; asking = false; armed = null; verb = 'walk'; aim = null; }
+      if (e.t === 'turn') { theirs = e.whose === 'theirs'; asking = false; armed = null; verb = 'walk'; aim = null; if (!over_) announce(theirs ? 'THEIR TURN' : 'YOUR TURN', theirs ? '' : `${e.clock} left`, theirs ? 1100 : 1400); }
+      if (e.t === 'order') announce(e.order === 'burn' ? 'BURN' : 'DOCK', e.order === 'burn' ? `${s.rules.burnTurns} turns to reach the airlock` : 'Everything aboard comes home', 2600);
+      if (e.t === 'over') { over_ = true; const x = overText(s, e.result); announce(x.lead, x.rest, 0); box.classList.add('is-over'); }
       redraw();
     },
     prompt(text: string | null): void { setHtml(prompt, text ? `<span>${esc(text)}</span>` : ''); },
     update(dt: number): void {
+      // The camera moves under a resting pointer: what it points at changes with it.
+      still += dt;
+      if (still > 0.12 && !onPane && !press && !host.busy() && at.x) {
+        still = 0;
+        if (JSON.stringify(pickAt(at.x, at.y)) !== JSON.stringify(over)) hoverStage();
+      }
       if (dirty) draw();
       placeLinks();
       placeTags();
@@ -992,6 +1232,8 @@ export function createDeckUi(root: HTMLElement, host: DeckHost): DeckUi {
     },
     dispose(): void {
       clearInterval(wake);
+      clearTimeout(bannerOff);
+      clearTimeout(rest);
       removeEventListener('pointermove', onMove);
       removeEventListener('pointerup', onUp);
       removeEventListener('pointercancel', onLost);

@@ -17,6 +17,8 @@ export interface FolderModel {
   key: string;
   name: string;
   kind?: string | undefined;
+  /** Raw HTML at the right end of the name line, instead of `kind`. */
+  tail?: string | undefined;
   /** Raw HTML between the name and the files (counters, switches). */
   meta?: string | undefined;
   rows: FolderRow[];
@@ -53,6 +55,6 @@ export function folderHtml(m: FolderModel): string {
   } else rows.push('<div class="k-row is-free is-full"><span>full</span></div>');
   const lines = (m.lines ?? []).map((l) => `<div class="${cls('k-folder-line', l.as && `is-${l.as}`)}">${esc(l.text)}</div>`).join('');
   return `<section class="${cls('k-folder', m.state && `is-${m.state}`, m.className)}" data-folder="${esc(m.key)}" aria-label="${esc(m.name)}">
-<header class="k-folder-head"><span class="k-folder-name">${esc(m.name)}</span>${m.kind ? `<span class="k-folder-kind">${esc(m.kind)}</span>` : ''}</header>
+<header class="k-folder-head"><span class="k-folder-name">${esc(m.name)}</span>${m.tail ?? (m.kind ? `<span class="k-folder-kind">${esc(m.kind)}</span>` : '')}</header>
 ${m.meta ?? ''}<div class="k-rows">${rows.join('')}</div>${lines}${m.bar ? `<div class="k-folder-bar">${esc(m.bar)}</div>` : ''}</section>`;
 }

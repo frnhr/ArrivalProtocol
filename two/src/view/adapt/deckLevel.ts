@@ -18,6 +18,18 @@ export interface DeckLevel {
   /** Lowers the walls that stand between this view and a deck we know; `dir` null puts them all back. */
   cut(dir: readonly [number, number] | null, known: (x: number, y: number) => boolean, snap: boolean): void;
   setSun(dir: THREE.Vector3): void;
+  /** What lies outside the windows, and how much of the view the Moon takes, 0..1: she lights the rooms behind them. */
+  setSky(t: THREE.Texture | null, moon: number): void;
+  /** Ice and air in a tile, 0..1. */
+  climate(i: number, frost: number, air: number): void;
+  /** How far the thing standing on a tile is faded so that somebody behind it shows. */
+  fade(x: number, y: number, k: number): void;
+  /** Tiles with something tall on them. */
+  readonly tall: readonly { x: number; y: number; w: number; h: number }[];
+  /** 1: the windows are looked at from high above. */
+  flat(k: number): void;
+  /** How finely the rooms are drawn. */
+  detail(k: 'full' | 'near' | 'mid', small?: boolean): void;
   /** How far a lamp reaches before something stops it. */
   reach(p: THREE.Vector3, d: THREE.Vector3): number;
   dress(m: THREE.MeshStandardMaterial): void;
@@ -25,7 +37,7 @@ export interface DeckLevel {
   dispose(): void;
 }
 
-const IN = 0.17, T = TILE / 2, SUB = 6;
+const IN = 0.17, HULL = 0.36, /** The hull runs on above the ceiling, unseen, up to the roof: no sun gets in over the walls. */ SEAL = WALL_H + 0.22, T = TILE / 2, SUB = 6;
 const WALLS: Record<RoomKind, string[]> = {
   corridor: ['wall_panel', 'wall_pipes', 'wall_panel2', 'wall_pad', 'wall_breaker', 'wall_panel', 'wall_pipes', 'wall_vent'],
   bridge: ['wall_console', 'wall_panel2', 'wall_pad', 'wall_console', 'wall_panel', 'wall_rack'],
@@ -49,21 +61,24 @@ const CHAR: Record<string, string> = {
   crates: 'c', pallet: 'p', console: 'k', machine: 'm', bed: 'b', cryo: 'y', tank_h: 'T', table: 'q', generator: 'g', compressor: 'o', cart: 'x', barrier: '|', barrel: 'B',
   crates_tall: 'C', tank: 't', server: 's', net: 'n', cabinet: 'u', cabinet_wide: 'U', rack: 'w', reactor: 'R', engine: 'E', seat: 'h', debris_a: 'a', debris_b: ',', hang: 'H',
 };
-const STATUS = { open: 0x4f9a62, closed: 0xd88a2a, sealed: 0xd8301c };
+const STATUS = { open: 0x4f9a62, closed: 0xb9b196, sealed: 0xff2a14 };
 const UP = new THREE.Vector3(0, 1, 0);
 
-interface Bit { prims: Prim[]; m: THREE.Matrix4; room: number; flag: number; cell: [number, number]; cut: [number, number]; tint?: [number, number]; par?: number; shade?: number }
+interface Bit { prims: Prim[]; m: THREE.Matrix4; room: number; flag: number; cell: [number, number]; cut: [number, number]; tint?: [number, number]; par?: number; shade?: number; /** Its triangles in shadow maps: left out = all of them, null = none. */ far?: Uint32Array | null | undefined }
+interface Ranges { full: [number, number]; near: [number, number]; mid: [number, number]; far: [number, number] }
 const at = (p: THREE.Vector3, yaw: number, s = 1, deep = s): THREE.Matrix4 => new THREE.Matrix4().compose(p, new THREE.Quaternion().setFromAxisAngle(UP, yaw), new THREE.Vector3(s, s, deep));
 const quad = (mat: string, p: number[][], n: number[]): Prim => ({ mat, pos: Float32Array.from(p.flat()), nrm: Float32Array.from([...n, ...n, ...n, ...n]), uv: Float32Array.from(p.flatMap((a) => (Math.abs(n[1]!) > 0.5 ? [a[0]!, a[2]!] : [a[0]! + a[2]!, a[1]!]))), col: Float32Array.from([1, 0, 1, 0, 1, 0, 1, 0]), idx: Uint32Array.from([0, 1, 2, 0, 2, 3]) });
 
-function merge(list: Bit[], want: (mat: string) => boolean): THREE.BufferGeometry | null {
-  let nv = 0, ni = 0;
-  for (const i of list) for (const p of i.prims) if (want(p.mat)) { nv += p.pos.length / 3; ni += p.idx.length; }
+/** One mesh out of many bits, with four index lists behind each other: everything, the view from above, the same coarser, shadow maps. */
+function merge(list: Bit[], want: (mat: string) => boolean, cast = true): THREE.BufferGeometry | null {
+  let nv = 0, ni = 0, nn = 0, nm2 = 0, nf = 0;
+  for (const i of list) { let all = 0; for (const p of i.prims) if (want(p.mat)) { nv += p.pos.length / 3; ni += p.idx.length; nn += (p.near ?? p.idx).length; nm2 += (p.mid ?? p.idx).length; all += p.idx.length; } nf += !cast || i.far === null ? 0 : i.far ? i.far.length : all; }
   if (!nv) return null;
-  const P = new Float32Array(nv * 3), N = new Int8Array(nv * 4), U = new Float32Array(nv * 2), A = new Uint8Array(nv * 4), B = new Uint8Array(nv * 4), C = new Uint8Array(nv * 4), I = new Uint32Array(ni);
+  const P = new Float32Array(nv * 3), N = new Int8Array(nv * 4), U = new Float32Array(nv * 2), A = new Uint8Array(nv * 4), B = new Uint8Array(nv * 4), C = new Uint8Array(nv * 4), I = new Uint32Array(ni + nn + nm2 + nf);
   const c = new THREE.Color(), pos = new THREE.Vector3(), nor = new THREE.Vector3(), nm = new THREE.Matrix3();
-  let v = 0, k = 0;
+  let v = 0, k = 0, kn = ni, km = ni + nn, kf = ni + nn + nm2;
   for (const it of list) {
+    if (cast && it.far) for (let i = 0; i < it.far.length; i++) I[kf++] = it.far[i]! + v;
     nm.getNormalMatrix(it.m);
     const e = it.m.elements, shade = it.shade ?? 1;
     for (const p of it.prims) {
@@ -82,7 +97,11 @@ function merge(list: Bit[], want: (mat: string) => boolean): THREE.BufferGeometr
         B[q * 4] = Math.min(255, c.r * 255 * shade); B[q * 4 + 1] = Math.min(255, c.g * 255 * shade); B[q * 4 + 2] = Math.min(255, c.b * 255 * shade); B[q * 4 + 3] = id;
         C[q * 4] = it.cell[0]; C[q * 4 + 1] = it.cell[1]; C[q * 4 + 2] = it.cut[0]; C[q * 4 + 3] = it.cut[1];
       }
+      const near = p.near ?? p.idx, mid = p.mid ?? p.idx;
       for (let i = 0; i < p.idx.length; i++) I[k++] = p.idx[i]! + v;
+      for (let i = 0; i < near.length; i++) I[kn++] = near[i]! + v;
+      for (let i = 0; i < mid.length; i++) I[km++] = mid[i]! + v;
+      if (cast && it.far === undefined) for (let i = 0; i < p.idx.length; i++) I[kf++] = p.idx[i]! + v;
       v += n;
     }
   }
@@ -90,7 +109,41 @@ function merge(list: Bit[], want: (mat: string) => boolean): THREE.BufferGeometr
   g.setAttribute('position', new THREE.BufferAttribute(P, 3)); g.setAttribute('normal', new THREE.BufferAttribute(N, 4, true)); g.setAttribute('aUv', new THREE.BufferAttribute(U, 2));
   g.setAttribute('aA', new THREE.BufferAttribute(A, 4)); g.setAttribute('aB', new THREE.BufferAttribute(B, 4, true)); g.setAttribute('aC', new THREE.BufferAttribute(C, 4));
   g.setIndex(new THREE.BufferAttribute(I, 1)); g.computeBoundingSphere();
+  g.userData.r = { full: [0, ni], near: [ni, nn], mid: [ni + nn, nm2], far: [ni + nn + nm2, nf] } satisfies Ranges; g.setDrawRange(ni, nn);
   return g;
+}
+
+/** Glass, and behind it whatever is outside: a small picture of the whole sky, looked up along the eye's own direction. */
+function makePanes(list: { m: THREE.Matrix4; cell: [number, number]; cut: [number, number]; n: THREE.Vector3 }[], u: Uniforms): { mesh: THREE.Mesh; sky: THREE.IUniform; flat: THREE.IUniform; dispose(): void } {
+  const P: number[] = [], U: number[] = [], N: number[] = [], C: number[] = [], I: number[] = [], v = new THREE.Vector3();
+  list.forEach((p, i) => {
+    for (const [x, y] of [[-0.54, 0.95], [0.54, 0.95], [0.54, 1.9], [-0.54, 1.9]] as const) { v.set(x, y, -0.225).applyMatrix4(p.m); P.push(v.x, v.y, v.z); U.push(x, y); N.push(p.n.x, 0, p.n.z); C.push(...p.cell, ...p.cut); }
+    I.push(i * 4, i * 4 + 1, i * 4 + 2, i * 4, i * 4 + 2, i * 4 + 3);
+  });
+  const geo = new THREE.BufferGeometry();
+  for (const [k, a, n] of [['position', P, 3], ['aP', U, 2], ['normal', N, 3], ['aC', C, 4]] as const) geo.setAttribute(k, new THREE.Float32BufferAttribute(a, n));
+  geo.setIndex(I);
+  const sky = { value: null as THREE.Texture | null }, flat = { value: 1 };
+  const m = new THREE.ShaderMaterial({ side: THREE.DoubleSide, toneMapped: false, uniforms: { uSky: sky, uFlat: flat, uCut: u['uCut']!, uCutOn: u['uCutOn']!, uVis: u['uVis']!, uIrr: u['uIrr']!, uGrunge: u['uGrunge']!, uWorld: u['uWorld']!, uTile: u['uTile']! },
+    vertexShader: 'attribute vec2 aP; attribute vec4 aC; varying vec2 vP; varying vec3 vW, vN; flat out vec4 vC; void main(){ vP=aP; vC=aC; vW=position; vN=normal; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.); }',
+    fragmentShader: `varying vec2 vP; varying vec3 vW, vN; flat in vec4 vC; uniform samplerCube uSky; uniform highp sampler2D uCut; uniform sampler2D uVis,uIrr,uGrunge; uniform vec4 uWorld; uniform float uCutOn,uTile,uFlat;
+void main(){
+  if(uCutOn>.01 && vW.y>mix(2.75,texelFetch(uCut,ivec2(vC.zw),0).r,uCutOn)) discard;
+  vec4 vis=texelFetch(uVis,ivec2(vC.xy),0); float seen=smoothstep(0.,.5,vis.r)*mix(.45,1.,smoothstep(.55,1.,vis.r));
+  vec3 d=normalize(vW-cameraPosition); float face=abs(dot(d,vN));
+  /* from high above one would only see what lies far below the ship: lift the eye to where somebody at the window stands */
+  vec3 e=normalize(vec3(d.x,mix(d.y,d.y*.42,uFlat),d.z)); vec3 sky=textureCube(uSky,e).rgb; sky*=sqrt(max(sky.g,0.)/.17)*1.5;
+  /* the picture is too coarse for stars: sharp ones, a pixel or two wide, wherever the Moon is not */
+  vec3 k=e*46., ci=floor(k); vec3 h=fract(sin(vec3(dot(ci,vec3(12.99,78.23,37.72)),dot(ci,vec3(39.35,11.14,83.16)),dot(ci,vec3(73.16,52.24,9.15))))*43758.5); vec3 sp=normalize(ci+.2+.6*h); float px=max(length(fwidth(e)),1e-5);
+  float st=exp(-dot(e-sp,e-sp)/(px*px*.55))*pow(h.x,9.)*1.1; sky+=st*mix(vec3(.75,.85,1.),vec3(1.,.9,.75),h.y)*(1.-smoothstep(.004,.012,max(sky.r,max(sky.g,sky.b))));
+  vec2 q=vec2(abs(vP.x)/.51,abs(vP.y-1.42)/.42); float rim=max(q.x,q.y), corner=length(max(q-.45,0.)/.55);
+  float g=texture2D(uGrunge,vP*.7+vC.xy*.13).r, g2=texture2D(uGrunge,vP*2.6+vC.yx*.31).g;
+  float ice=smoothstep(.62,1.25,corner*.8+g*.45+g2*.25+vis.g*.35);
+  vec3 room=texture2D(uIrr,(vC.xy+.5)*uTile*uWorld.xy).rgb; float fr=.04+.5*pow(1.-face,5.);
+  vec3 c=sky*(1.-.35*ice)+room*(fr*.10+ice*.035+smoothstep(.55,.9,g)*.006)+vec3(.0022,.0028,.0036)*(1.+ice*5.);
+  gl_FragColor=vec4(c*seen,1.); }` });
+  const mesh = new THREE.Mesh(geo, m); mesh.frustumCulled = false;
+  return { mesh, sky, flat, dispose() { geo.dispose(); m.dispose(); } };
 }
 
 export function buildDeck(g: Grid, kit: Kit, renderer: THREE.WebGLRenderer, seed0: number): DeckLevel {
@@ -100,6 +153,7 @@ export function buildDeck(g: Grid, kit: Kit, renderer: THREE.WebGLRenderer, seed
   let seed = seed0 * 9301 + 7;
   const rnd = (): number => ((seed = (seed * 16807) % 2147483647) / 2147483647);
   const piece = (n: string): Prim[] => { const p = kit.pieces.get(n); if (!p) throw new Error(`kit piece ${n}`); return p; };
+  const part = (n: string): { prims: Prim[]; far?: Uint32Array | null } => { const far = kit.far.get(n); return far ? { prims: piece(n), far } : { prims: piece(n) }; };
   const u = makeUniforms(kit), grid = new LightGrid(w, h, TILE);
   u['uWorld']!.value.set(1 / (w * TILE), 1 / (h * TILE), w, h); u['uIrr']!.value = grid.irr; u['uDir']!.value = grid.dir;
   const visD = new Uint8Array(w * h * 4), visT = new THREE.DataTexture(visD, w, h, THREE.RGBAFormat);
@@ -110,11 +164,13 @@ export function buildDeck(g: Grid, kit: Kit, renderer: THREE.WebGLRenderer, seed
   /** The edge on side `s` of a tile, the same entry from both sides. */
   const edge = (x: number, y: number, s: number): [number, number] => s === 0 ? [(x + 1) * 2, y + h] : s === 2 ? [x * 2, y + h] : s === 1 ? [x * 2 + 1, y + 1 + h] : [x * 2 + 1, y + h];
 
-  const CH = 8, chunks = new Map<number, Bit[]>(), ceils = new Map<number, Bit[]>(), floors = new Map<number, Bit[]>();
-  const put = (m: Map<number, Bit[]>, x: number, y: number, i: Bit): void => { const k = Math.floor(x / CH) + 100 * Math.floor(y / CH), a = m.get(k); if (a) a.push(i); else m.set(k, [i]); };
-  const R = deck.rooms.map((r) => ({ def: r, tiles: g.roomTiles(r.id), mode: 'off' as Mode, a: grid.addGroup(0xe6f0ea, 0), b: grid.addGroup(0xe6f0ea, 0), em: grid.addGroup(0xff9258, 0), scr: grid.addGroup(0xb9d2c6, 0), core: grid.addGroup(0x9cc4ff, 1), flick: 1, next: 0, t: rnd() * 10 }));
+  // One mesh a room (long ones in pieces of 8 tiles), so that what nobody has seen and what is off the screen costs nothing.
+  const CH = 8, ends = deck.rooms.map((q) => g.roomTiles(q.id)[0] ?? [0, 0]), chunks = new Map<number, Bit[]>(), ceils = new Map<number, Bit[]>(), floors = new Map<number, Bit[]>();
+  const put = (m: Map<number, Bit[]>, x: number, y: number, i: Bit): void => { const e = ends[i.room]!, k = i.room * 1000 + Math.floor((x - e[0]! + 400) / CH) % 10 + 10 * (Math.floor((y - e[1]! + 400) / CH) % 10), a = m.get(k); if (a) a.push(i); else m.set(k, [i]); };
+  const R = deck.rooms.map((r) => ({ def: r, tiles: g.roomTiles(r.id), mode: 'off' as Mode, a: grid.addGroup(0xe6f0ea, 0), b: grid.addGroup(0xe6f0ea, 0), em: grid.addGroup(0xff9258, 0), scr: grid.addGroup(0xb9d2c6, 0), core: grid.addGroup(0x9cc4ff, 1), known: false, flick: 1, next: 0, t: rnd() * 10 }));
   const roomOf = new Map(R.map((r, i) => [r.def.id, i]));
   const screen = (room: number, p: THREE.Vector3, n: THREE.Vector3, power: number): void => grid.addFixture({ group: R[room]!.scr, pts: [p], power, radius: 3.4, down: false, dir: n });
+  const moonlight = grid.addGroup(0xc6d3e8, 0), panes: { m: THREE.Matrix4; cell: [number, number]; cut: [number, number]; n: THREE.Vector3 }[] = [];
   const windows: HazeSource['windows'] = [], fill = (x: number, y: number, s: number, i0: number, i1: number, v: number): void => {
     for (let i = i0; i < i1; i++) {
       const tx = s === 0 ? SUB - 1 : s === 2 ? 0 : i, ty = s === 1 ? SUB - 1 : s === 3 ? 0 : i, X = x * SUB + tx, Y = y * SUB + ty;
@@ -132,11 +188,11 @@ export function buildDeck(g: Grid, kit: Kit, renderer: THREE.WebGLRenderer, seed
     for (const [x, y] of room.tiles) {
       const c = g.pos([x, y]), cell: [number, number] = [x, y];
       const F = FLOORS[kind], fy = along ? Math.PI / 2 : 0;
-      put(floors, x, y, { prims: piece(rnd() < F[2] ? F[1] : F[0]), m: at(c, fy), room: ri, flag: 0, cell, cut: cell, tint, shade: 0.8 + rnd() * 0.28 });
+      put(floors, x, y, { ...part(rnd() < F[2] ? F[1] : F[0]), far: null, m: at(c, fy), room: ri, flag: 0, cell, cut: cell, tint, shade: 0.8 + rnd() * 0.28 });
       const rx = x - x0, ry = y - y0, sx = along ? 3 : 2, sy = along ? 2 : 3, ox = Math.min(1, (wx - 1) >> 1), oy = Math.min(1, (wy - 1) >> 1);
       const tube = rx % sx === ox % sx && ry % (wy <= 2 && along ? 9 : sy + 1) === oy, par = room.tiles.length > 14 && rnd() < 0.2 ? 0.5 : (Math.floor(rx / sx) + Math.floor(ry / sy)) & 1;
-      put(ceils, x, y, { prims: piece(tube ? 'ceil_light' : (along ? ry : rx) % 3 === 1 ? 'ceil_duct' : 'ceil_pipes'), m: at(c.clone().setY(WALL_H), along ? 0 : Math.PI / 2), room: ri, flag: 0, cell, cut: cell, tint, ...(tube ? { par } : {}) });
-      if (tube && par !== 0.5) grid.addFixture({ group: par ? room.b : room.a, pts: [-1, 0, 1].map((s) => new THREE.Vector3(c.x + (along ? 0.5 * s : 0), 2.6, c.z + (along ? 0 : 0.5 * s))), power: 13, radius: 7.5, down: true });
+      put(ceils, x, y, { prims: piece(tube ? 'ceil_light' : (along ? ry : rx) % 3 === 1 ? 'ceil_duct' : 'ceil_pipes'), far: null, m: at(c.clone().setY(WALL_H), along ? 0 : Math.PI / 2), room: ri, flag: 0, cell, cut: cell, tint, ...(tube ? { par } : {}) });
+      if (tube && par !== 0.5) grid.addFixture({ group: par ? room.b : room.a, pts: [-1, 0, 1].map((s) => new THREE.Vector3(c.x + (along ? 0.5 * s : 0), 2.6, c.z + (along ? 0 : 0.5 * s))), power: 7.6, radius: 7.5, down: true });
       STEP.forEach(([dx, dy], s) => {
         if (!g.wallBetween(x, y, x + dx, y + dy)) return;
         const n = new THREE.Vector3(-dx, 0, -dy), yaw = Math.atan2(n.x, n.z), face = c.clone().add(new THREE.Vector3(dx * (T - IN), 0, dy * (T - IN))), e = edge(x, y, s);
@@ -144,36 +200,57 @@ export function buildDeck(g: Grid, kit: Kit, renderer: THREE.WebGLRenderer, seed
         if (door) {
           // One dim red battery lamp beside each door, on both sides; it is all there is when the lights are gone.
           const p = face.clone().add(new THREE.Vector3(dy * 0.0, 2.36, 0));
-          put(chunks, x, y, { prims: piece('beacon'), m: at(p.addScaledVector(n, 0.24), yaw, 0.7), room: ri, flag: 1, cell, cut: e });
+          put(chunks, x, y, { ...part('beacon'), m: at(p.addScaledVector(n, 0.24), yaw, 0.7), room: ri, flag: 1, cell, cut: e });
           grid.addFixture({ group: room.em, pts: [p.clone().addScaledVector(n, 0.2)], power: 1.5, radius: 5, down: false });
           return;
         }
         fill(x, y, s, 0, SUB, WALL_H);
         const win = deck.windows.some((q) => q.at[0] === x && q.at[1] === y && q.side === s), list = WALLS[kind], i = turn[ri]!++;
         const tall = blocked.has(`${x},${y}`), name = win ? 'wall_window' : list[(i + (rnd() < 0.25 ? 1 : 0)) % list.length]!;
-        const base: Bit = { prims: piece(name), m: at(face, yaw), room: ri, flag: 1, cell, cut: e, tint, shade: 0.88 + rnd() * 0.2 };
+        const base: Bit = { ...part(name), m: at(face, yaw), room: ri, flag: 1, cell, cut: e, tint, shade: 0.88 + rnd() * 0.2 };
         put(chunks, x, y, base);
         if (name === 'wall_console') screen(ri, face.clone().addScaledVector(n, 0.1).setY(1.5), n, 0.42);
         if (name === 'wall_rack') screen(ri, face.clone().addScaledVector(n, 0.1).setY(1.2), n, 0.1);
-        if (!win && !tall && i % 7 === 3) put(chunks, x, y, { ...base, prims: piece('ph_korean_fire_extinguisher_01'), m: at(face.clone().addScaledVector(n, 0.17).add(new THREE.Vector3(dy * 0.55, 0, -dx * 0.55)), yaw) });
+        if (!win && !tall && i % 7 === 3) put(chunks, x, y, { ...base, ...part('ph_korean_fire_extinguisher_01'), m: at(face.clone().addScaledVector(n, 0.17).add(new THREE.Vector3(dy * 0.55, 0, -dx * 0.55)), yaw) });
         if (win) {
           const q = (a: number, b: number, lo: number, hi: number): Prim => quad('cap', [[a, lo, -0.36], [b, lo, -0.36], [b, hi, -0.36], [a, hi, -0.36]], [0, 0, 1]);
-          put(chunks, x, y, { ...base, prims: [q(-T, T, -0.05, 0.97), q(-T, T, 1.87, WALL_H), q(-T, -0.51, 0.9, 1.9), q(0.51, T, 0.9, 1.9)] });
+          put(chunks, x, y, { ...base, far: undefined, flag: 5, prims: [q(-T, T, -0.3, 0.97), q(-T, T, 1.87, SEAL), q(-T, -0.51, 0.9, 1.9), q(0.51, T, 0.9, 1.9)] });
           windows.push({ pos: face.clone().setY(1.42).addScaledVector(n, -0.34), n });
+          panes.push({ m: at(face, yaw), cell, cut: e, n });
+          grid.addFixture({ group: moonlight, pts: [face.clone().addScaledVector(n, 0.05).setY(1.42)], power: 6, radius: 7, down: false, dir: n });
         }
-        // The black section along the top of the wall, at whatever height it is cut.
+        // The cut through the wall along its top, at whatever height it is cut: each room owns its half, the hull all of its own.
         const outer = !g.inside(x + dx, y + dy);
-        if (outer || s < 2) put(chunks, x, y, { prims: [quad('cap', [[-T - IN, 0, IN * 0.9], [T + IN, 0, IN * 0.9], [T + IN, 0, outer ? -0.36 : -IN * 0.9], [-T - IN, 0, outer ? -0.36 : -IN * 0.9]], [0, 1, 0])], m: at(c.clone().add(new THREE.Vector3(dx * T, 0, dy * T)), yaw), room: ri, flag: 2, cell, cut: e });
+        /** How far the strip runs on past the tile at the end `k` (-1, 1): around corners, never over a neighbour's half. */
+        const past = (k: number): number => {
+          const tx = Math.round(n.z) * k, ty = -Math.round(n.x) * k;
+          if (g.wallBetween(x, y, x + tx, y + ty)) return outer && !g.inside(x + tx, y + ty) ? HULL : 0;
+          return g.wallBetween(x + tx, y + ty, x + tx + dx, y + ty + dy) ? 0 : IN * 0.9;
+        };
+        const l = -T - past(-1), rr = T + past(1), back = outer ? -HULL : 0;
+        put(chunks, x, y, { prims: [quad('cap', [[l, 0, IN * 0.9], [rr, 0, IN * 0.9], [rr, 0, back], [l, 0, back]], [0, 1, 0])], far: null, m: at(c.clone().add(new THREE.Vector3(dx * T, 0, dy * T)), yaw), room: ri, flag: 2, cell, cut: e, par: outer ? 1 : 0 });
+        // Where the wall stands whole, a lid from the section to the front of the cladding.
+        put(chunks, x, y, { prims: [quad('cap', [[-T, 0, 0.375], [T, 0, 0.375], [T, 0, IN * 0.9], [-T, 0, IN * 0.9]], [0, 1, 0])], far: null, m: at(c.clone().add(new THREE.Vector3(dx * T, 0, dy * T)), yaw), room: ri, flag: 7, cell, cut: e, par: 0.5 });
+        if (outer) put(chunks, x, y, { prims: [quad('hull', [[l, -0.3, -HULL], [rr, -0.3, -HULL], [rr, SEAL, -HULL], [l, SEAL, -HULL]], [0, 0, -1])], ...(win ? { far: null } : {}), m: at(c.clone().add(new THREE.Vector3(dx * T, 0, dy * T)), yaw), room: ri, flag: 5, cell, cut: e });
       });
     }
   });
   // -- doors
+  const locks: number[] = [];
   const doorAt = deck.doors.map((d) => { const along = d.a[0] !== d.b[0]; return { d, along, yaw: along ? Math.PI / 2 : 0, pos: g.doorPos(d.id)!, side: along ? (d.b[0] > d.a[0] ? 0 : 2) : d.b[1] > d.a[1] ? 1 : 3, cell: [Math.max(d.a[0], d.b[0]), Math.max(d.a[1], d.b[1])] as [number, number], k: 0, to: 0, state: 'closed' as keyof typeof STATUS }; });
-  for (const q of doorAt) for (const [t, k] of [[q.d.a, 1], [q.d.b, 0]] as const) {
-    const ri = roomOf.get(g.roomId(t) ?? '') ?? 0, half = piece('door_frame');
-    if (k) put(chunks, t[0], t[1], { prims: half, m: at(q.pos, q.yaw, 1, 0.3), room: ri, flag: 1, cell: [t[0], t[1]], cut: edge(q.d.a[0], q.d.a[1], q.side), tint: TINT[deck.rooms[ri]!.kind] });
-    put(chunks, t[0], t[1], { prims: [quad('cap', [[-T - IN, 0, 0.3], [T + IN, 0, 0.3], [T + IN, 0, 0], [-T - IN, 0, 0]], [0, 1, 0])], m: at(q.pos, q.yaw + (k === (q.side === 0 || q.side === 1 ? 1 : 0) ? Math.PI : 0)), room: ri, flag: 2, cell: [t[0], t[1]], cut: edge(q.d.a[0], q.d.a[1], q.side) });
-  }
+  const doorBits = doorAt.map((q, i): Bit => {
+    const ra = roomOf.get(g.roomId(q.d.a) ?? '') ?? 0, rb = roomOf.get(g.roomId(q.d.b) ?? '') ?? 0, cut = edge(q.d.a[0], q.d.a[1], q.side);
+    locks[i] = grid.addGroup(0xff3a22, 0);
+    const frame: Bit = { ...part('door_frame'), m: at(q.pos, q.yaw, 1, 0.3), room: ra, flag: 6, cell: [q.d.a[0], q.d.a[1]], cut, tint: TINT[deck.rooms[ra]!.kind] };
+    for (const [t, ri] of [[q.d.a, ra], [q.d.b, rb]] as const) {
+      // Local z points from the door into this room.
+      const dx = (t[0] + 0.5) * TILE - q.pos.x, dz = (t[1] + 0.5) * TILE - q.pos.z, m = at(q.pos, Math.atan2(dx, dz)), D = 0.275;
+      const strip = (x0: number, x1: number, flag: number, par: number): Bit => ({ prims: [quad('cap', [[x0, 0, D], [x1, 0, D], [x1, 0, 0], [x0, 0, 0]], [0, 1, 0])], far: null, m, room: ri, flag, cell: [t[0], t[1]], cut, par });
+      for (const b of [strip(-T, -0.55, 2, 0.5), strip(0.55, T, 2, 0.5), strip(-0.55, 0.55, 7, 0.5)]) put(chunks, t[0], t[1], b);
+      grid.addFixture({ group: locks[i]!, pts: [new THREE.Vector3(q.pos.x + dx * 0.55, 0.7, q.pos.z + dz * 0.55)], power: 0.55, radius: 3, down: false });
+    }
+    return frame;
+  });
   const doorHeights = (q: (typeof doorAt)[number], open: boolean): void => {
     for (const [t, s] of [[q.d.a, q.side], [q.d.b, (q.side + 2) % 4]] as const) { fill(t[0], t[1], s, 0, SUB, WALL_H); fill(t[0], t[1], s, 1, SUB - 1, open ? 0 : 2.2); }
   };
@@ -186,9 +263,9 @@ export function buildDeck(g: Grid, kit: Kit, renderer: THREE.WebGLRenderer, seed
     const yaw = big ? 0 : Math.atan2(dx, dy) + ((rnd() - 0.5) * 2 * (pd.jitter ?? 0) * Math.PI) / 180, fwd = new THREE.Vector3(Math.sin(yaw), 0, Math.cos(yaw));
     // Room for the thickness of the wall behind it.
     if (!big) STEP.forEach(([ex, ey]) => { if (g.wallBetween(p.at[0], p.at[1], p.at[0] + ex, p.at[1] + ey)) { c.x -= ex * 0.1; c.z -= ey * 0.1; } });
-    const bit: Bit = { prims: piece(pd.piece), m: at(c, yaw + ((pd.turn ?? 0) * Math.PI) / 180, (pd.scale ?? 1) * (big ? 1 : 0.94)), room: ri, flag: 0, cell, cut: cell, tint };
+    const bit: Bit = { ...part(pd.piece), m: at(c, yaw + ((pd.turn ?? 0) * Math.PI) / 180, (pd.scale ?? 1) * (big ? 1 : 0.94)), room: ri, flag: 0, cell, cut: cell, tint };
     put(chunks, cell[0], cell[1], bit);
-    for (const x of pd.extra ?? []) put(chunks, cell[0], cell[1], { ...bit, prims: piece(x.piece), m: at(c, yaw).multiply(at(new THREE.Vector3(...x.at), ((x.turn ?? 0) * Math.PI) / 180, x.scale ?? 1)) });
+    for (const x of pd.extra ?? []) put(chunks, cell[0], cell[1], { ...bit, ...part(x.piece), m: at(c, yaw).multiply(at(new THREE.Vector3(...x.at), ((x.turn ?? 0) * Math.PI) / 180, x.scale ?? 1)) });
     const lit = { console: [1.2, 0.6], cryo: [0.95, 0.22], bed: [1.4, 0.2], server: [1.2, 0.13] }[pd.piece];
     if (lit) screen(ri, c.clone().addScaledVector(fwd, pd.piece === 'server' ? 0.6 : 0).setY(lit[0]!), fwd, lit[1]!);
     if (char === 'R') for (let a = 0; a < 6; a++) grid.addFixture({ group: R[ri]!.core, pts: [new THREE.Vector3(c.x + Math.cos(a * 1.047) * 1.75, 1.5, c.z + Math.sin(a * 1.047) * 1.75)], power: 0.22, radius: 4.5, down: false });
@@ -215,14 +292,14 @@ export function buildDeck(g: Grid, kit: Kit, renderer: THREE.WebGLRenderer, seed
   const sunDir = new THREE.Vector3(0, -1, 0);
   let sun: THREE.DirectionalLight | null = null;
   if (windows.length) {
-    sun = new THREE.DirectionalLight(0xfff1e0, 15);
+    sun = new THREE.DirectionalLight(0xfff1e0, 30);
     sun.castShadow = true;
     const s = sun.shadow, r = Math.hypot(w, h) * TILE / 2 + 1;
     s.mapSize.set(2048, 2048); s.camera.left = s.camera.bottom = -r; s.camera.right = s.camera.top = r; s.camera.near = 1; s.camera.far = 90;
     s.bias = -0.0006; s.normalBias = 0.03; s.radius = 2; s.autoUpdate = false; s.needsUpdate = true;
     sun.target.position.set(w * TILE / 2, 0, h * TILE / 2);
     group.add(sun, sun.target);
-    const roof = new THREE.Mesh(new THREE.PlaneGeometry(w * TILE + 4, h * TILE + 4).rotateX(-Math.PI / 2).translate(w * TILE / 2, WALL_H + 0.12, h * TILE / 2), new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false, side: THREE.DoubleSide }));
+    const roof = new THREE.Mesh(new THREE.PlaneGeometry(w * TILE + 4, h * TILE + 4).rotateX(-Math.PI / 2).translate(w * TILE / 2, WALL_H + 0.2, h * TILE / 2), new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false, side: THREE.DoubleSide }));
     roof.castShadow = true; roof.renderOrder = -5; group.add(roof);
   }
   grid.bakeContact(); grid.bake();
@@ -230,38 +307,60 @@ export function buildDeck(g: Grid, kit: Kit, renderer: THREE.WebGLRenderer, seed
   // -- meshes
   const solid = (m: string): boolean => m !== 'decal' && m !== 'glass', mat = kitMaterial(u, kit.env), dec = kitMaterial(u, kit.env, true), ceiling = new THREE.Group(), geos: THREE.BufferGeometry[] = [];
   ceiling.visible = false; group.add(ceiling);
-  for (const [src, dst, cast] of [[chunks, group, true], [floors, group, false], [ceils, ceiling, false]] as const) for (const L of src.values()) {
+  let detail: 'full' | 'near' | 'mid' = 'near';
+  const meshes: { m: THREE.Mesh; on: () => boolean; trim?: boolean }[] = [], range = (q: THREE.BufferGeometry, k: keyof Ranges): void => { const [a, n] = (q.userData.r as Ranges)[k]; q.setDrawRange(a, n); };
+  /** Shadow maps draw the coarse list of the same mesh. */
+  const proxy = (m: THREE.Mesh, a: THREE.BufferGeometry): void => { m.onBeforeShadow = () => { range(a, 'far'); }; m.onAfterShadow = () => { range(a, detail); }; m.castShadow = (a.userData.r as Ranges).far[1] > 0; };
+  const add = (L: Bit[], dst: THREE.Group, cast: boolean, on: () => boolean): void => {
     const a = merge(L, solid);
-    if (a) { const m = new THREE.Mesh(a, mat); m.castShadow = cast; m.receiveShadow = true; m.matrixAutoUpdate = false; dst.add(m); geos.push(a); }
-    const d = src === ceils ? null : merge(L, (m) => m === 'decal');
-    if (d) { const m = new THREE.Mesh(d, dec); m.receiveShadow = true; m.renderOrder = 1; dst.add(m); geos.push(d); }
-  }
-  const many = (prims: Prim[], n: number, flag: number, cast: boolean): THREE.InstancedMesh => {
-    const a = merge([{ prims, m: new THREE.Matrix4(), room: 0, flag, cell: [0, 0], cut: [0, 0] }], solid)!, m = new THREE.InstancedMesh(a, mat, n);
-    m.castShadow = cast; m.receiveShadow = true; m.frustumCulled = false; geos.push(a); group.add(m);
+    if (a) { const m = new THREE.Mesh(a, mat); if (cast) proxy(m, a); m.receiveShadow = true; m.matrixAutoUpdate = false; dst.add(m); geos.push(a); meshes.push({ m, on }); }
+    const d = dst === ceiling ? null : merge(L, (m) => m === 'decal', false);
+    if (d) { const m = new THREE.Mesh(d, dec); m.receiveShadow = true; m.renderOrder = 1; dst.add(m); geos.push(d); meshes.push({ m, on, trim: true }); }
+  };
+  const known = (ri: number) => (): boolean => R[ri]!.known;
+  for (const [k, L] of chunks) add(L.concat(floors.get(k) ?? []), group, true, known(L[0]!.room));
+  for (const [k, L] of floors) if (!chunks.has(k)) add(L, group, false, known(L[0]!.room));
+  for (const L of ceils.values()) add(L, ceiling, false, known(L[0]!.room));
+  // All door frames in one mesh: the shader folds away those between two rooms nobody has seen.
+  if (doorBits.length) add(doorBits, group, true, () => true);
+  const many = (bit: Pick<Bit, 'prims' | 'far'> & { more?: Bit[] }, n: number, flag: number, cast: boolean): THREE.InstancedMesh => {
+    const a = merge([{ prims: bit.prims, ...('far' in bit ? { far: bit.far } : {}), m: new THREE.Matrix4(), room: 0, flag, cell: [0, 0], cut: [0, 0] }, ...(bit.more ?? [])], solid)!, m = new THREE.InstancedMesh(a, mat, n);
+    if (cast) proxy(m, a); m.receiveShadow = true; m.frustumCulled = false; geos.push(a); group.add(m);
     return m;
   };
-  const nd = Math.max(1, doorAt.length), leaves = many(piece('door_leaf'), nd * 2, 4, true), box = new THREE.BoxGeometry(0.09, 0.028, 0.02);
-  const status = many([{ mat: 'status', pos: box.getAttribute('position').array as Float32Array, nrm: box.getAttribute('normal').array as Float32Array, uv: box.getAttribute('uv').array as Float32Array, col: new Float32Array(48).fill(1), idx: Uint32Array.from(box.index!.array) }], nd * 2, 4, false);
-  box.dispose();
-  const col = new THREE.Color();
+  const box3 = (mat: string, sx: number, sy: number, sz: number, x = 0, y = 0, z = 0): Prim => { const b = new THREE.BoxGeometry(sx, sy, sz).translate(x, y, z), n = b.getAttribute('position').count, col = new Float32Array(n * 2); for (let i = 0; i < n; i++) col[i * 2] = 1; const p = { mat, pos: b.getAttribute('position').array as Float32Array, nrm: b.getAttribute('normal').array as Float32Array, uv: b.getAttribute('uv').array as Float32Array, col, idx: Uint32Array.from(b.index!.array) }; b.dispose(); return p; };
+  const nd = Math.max(1, doorAt.length), flat = { m: new THREE.Matrix4(), room: 0, cell: [0, 0] as [number, number], cut: [0, 0] as [number, number], far: null };
+  const leaves = many({ ...part('door_leaf'), more: [{ ...flat, flag: 2, par: 0.75, prims: [quad('cap', [[-0.58, 0, 0.05], [0, 0, 0.05], [0, 0, -0.05], [-0.58, 0, -0.05]], [0, 1, 0])] }] }, nd * 2, 4, true);
+  // What says a door is a door from any side: a lit strip in the deck before it, and lamps on the leaf and up both posts.
+  const status = many({ far: null, prims: [box3('status', 0.09, 0.028, 0.02, 0.66, 1.41, 0.285), box3('status', 0.96, 0.012, 0.022, 0, 0.034, 0.33), box3('status', 0.018, 0.55, 0.014, 0.615, 0.42, 0.278), box3('status', 0.018, 0.55, 0.014, -0.615, 0.42, 0.278)] }, nd * 2, 4, false);
+  // A locked door has its bar across.
+  const bars = many({ far: null, prims: [box3('hazard', 1.16, 0.075, 0.05, 0, 0.86, 0.16), box3('steel', 0.1, 0.16, 0.09, 0.55, 0.86, 0.16), box3('steel', 0.1, 0.16, 0.09, -0.55, 0.86, 0.16), box3('steel', 0.12, 0.2, 0.07, 0, 0.86, 0.17)] }, nd * 2, 4, false);
+  const col = new THREE.Color(), none = new THREE.Matrix4().makeScale(0, 0, 0);
   const writeDoor = (i: number): void => {
-    const q = doorAt[i]!, e = q.k * q.k * (3 - 2 * q.k) * 0.5, p = q.pos.clone().add(new THREE.Vector3(0.01, 0, 0.01));
+    const q = doorAt[i]!, e = q.k * q.k * (3 - 2 * q.k) * 0.5, p = q.pos.clone().add(new THREE.Vector3(0.01, 0, 0.01)), on = [q.d.a, q.d.b].some((t) => R[roomOf.get(g.roomId(t) ?? '') ?? 0]!.known);
     for (const k of [0, 1]) {
-      leaves.setMatrixAt(i * 2 + k, at(p, q.yaw).multiply(at(new THREE.Vector3(k ? e : -e, 0, 0), k ? Math.PI : 0)));
-      status.setMatrixAt(i * 2 + k, at(p, q.yaw + k * Math.PI).multiply(at(new THREE.Vector3(0.66, 1.41, 0.285), 0)));
+      leaves.setMatrixAt(i * 2 + k, on ? at(p, q.yaw).multiply(at(new THREE.Vector3(k ? e : -e, 0, 0), k ? Math.PI : 0)) : none);
+      status.setMatrixAt(i * 2 + k, on ? at(p, q.yaw + k * Math.PI) : none);
+      bars.setMatrixAt(i * 2 + k, on && q.state === 'sealed' ? at(p, q.yaw + k * Math.PI) : none);
       status.setColorAt(i * 2 + k, col.setHex(STATUS[q.state]));
     }
-    leaves.instanceMatrix.needsUpdate = status.instanceMatrix.needsUpdate = true;
+    grid.setGain(locks[i]!, q.state === 'sealed' ? 1 : 0);
+    leaves.instanceMatrix.needsUpdate = status.instanceMatrix.needsUpdate = bars.instanceMatrix.needsUpdate = true;
     if (status.instanceColor) status.instanceColor.needsUpdate = true;
   };
   doorAt.forEach((_, i) => writeDoor(i));
+  for (const m of meshes) m.m.visible = false;
   const all = R.flatMap((r) => r.tiles);
-  const drift = ['float_a', 'float_b', 'float_c'].map((n) => ({ m: many(piece(n), 9, 0, true), s: Array.from({ length: 9 }, () => { const t: Tile = all[Math.floor(rnd() * all.length)]!; return { p: g.pos(t).add(new THREE.Vector3((rnd() - 0.5) * 0.9, 0.5 + rnd() * 1.6, (rnd() - 0.5) * 0.9)), a: new THREE.Vector3(rnd() - 0.5, rnd() - 0.5, rnd() - 0.5).normalize(), w: 0.05 + rnd() * 0.2, f: rnd() * 6 }; }) }));
+  const drift = ['float_a', 'float_b', 'float_c'].map((n) => ({ m: many({ prims: piece(n), far: null }, 9, 0, false), s: Array.from({ length: 9 }, () => { const t: Tile = all[Math.floor(rnd() * all.length)]!; return { p: g.pos(t).add(new THREE.Vector3((rnd() - 0.5) * 0.9, 0.5 + rnd() * 1.6, (rnd() - 0.5) * 0.9)), a: new THREE.Vector3(rnd() - 0.5, rnd() - 0.5, rnd() - 0.5).normalize(), w: 0.05 + rnd() * 0.2, f: rnd() * 6 }; }) }));
 
+  const pane = panes.length ? makePanes(panes, u) : null;
+  if (pane) group.add(pane.mesh);
   const visNow = new Float32Array(w * h), visTo = new Float32Array(w * h);
   let time = 0, visMoves = false, cutMoves = false, cutOn = 0, cutGoal = 0;
-  const haze: HazeSource = { lamps: [], windows, sunDir, sunColor: new THREE.Color(0xfff1e0).multiplyScalar(9), irr: grid.irr, vis: visT, size: new THREE.Vector4(1 / (w * TILE), 1 / (h * TILE), WALL_H, 0), density: 0.02 };
+  const haze: HazeSource = { lamps: [], windows, sunDir, sunColor: new THREE.Color(0xfff1e0).multiplyScalar(5), irr: grid.irr, vis: visT, size: new THREE.Vector4(1 / (w * TILE), 1 / (h * TILE), WALL_H, 0), density: 0.02 };
+  /** Labels and stencils are too small for the helmet picture. */
+  let helmet = false;
+  const show = (): void => { for (const m of meshes) m.m.visible = m.on() && !(m.trim && detail === 'mid' && helmet); };
   const q0 = new THREE.Quaternion(), one = new THREE.Vector3(1, 1, 1), m4 = new THREE.Matrix4(), p0 = new THREE.Vector3();
   const lvl: DeckLevel = {
     group, uniforms: u, haze, sun, ceiling,
@@ -276,6 +375,12 @@ export function buildDeck(g: Grid, kit: Kit, renderer: THREE.WebGLRenderer, seed
       if (was !== q.to) { doorHeights(q, open); grid.rebake((f) => f.pts[0]!.distanceTo(q.pos) < f.radius); }
       writeDoor(i);
     },
+    tall: deck.props.filter((q) => q.blocks === 'all').map((q) => ({ x: q.at[0], y: q.at[1], w: q.size?.[0] ?? 1, h: q.size?.[1] ?? 1 })),
+    setSky(t, moon) { if (pane) pane.sky.value = t; grid.setGain(moonlight, moon); },
+    climate(i, frost, air) { const f = Math.round(frost * 255), a = Math.round(air * 255); if (visD[i * 4 + 1] !== f || visD[i * 4 + 3] !== a) { visD[i * 4 + 1] = f; visD[i * 4 + 3] = a; visT.needsUpdate = true; } },
+    fade(x, y, k) { const i = (y * w + x) * 4 + 2, v = Math.round(k * 255); if (visD[i] !== v) { visD[i] = v; visT.needsUpdate = true; } },
+    flat(k) { if (pane) pane.flat.value = k; },
+    detail(k, small = false) { if (k === detail && small === helmet) return; detail = k; helmet = small; for (const q of geos) if (q.userData.r) range(q, k); show(); },
     see(i, val) { const t = val === 2 ? 1 : val === 1 ? 0.55 : 0; if (visTo[i] !== t) { visTo[i] = t; visMoves = true; } },
     cut(dir, known, snap) {
       cutGoal = dir ? 1 : 0;
@@ -316,7 +421,10 @@ export function buildDeck(g: Grid, kit: Kit, renderer: THREE.WebGLRenderer, seed
       });
       grid.update();
       doorAt.forEach((q, i) => { if (q.k !== q.to) { q.k = q.to > q.k ? Math.min(q.to, q.k + dt / 0.7) : Math.max(q.to, q.k - dt / 0.6); writeDoor(i); } });
-      if (visMoves) { visMoves = false; for (let i = 0; i < visNow.length; i++) { const d = visTo[i]! - visNow[i]!; if (Math.abs(d) > 0.004) { visNow[i]! += d * Math.min(1, dt * 6); visMoves = true; } else visNow[i] = visTo[i]!; visD[i * 4] = visNow[i]! * 255; } visT.needsUpdate = true; }
+      if (visMoves) { visMoves = false; for (let i = 0; i < visNow.length; i++) { const d = visTo[i]! - visNow[i]!; if (Math.abs(d) > 0.004) { visNow[i]! += d * Math.min(1, dt * 6); visMoves = true; } else visNow[i] = visTo[i]!; visD[i * 4] = visNow[i]! * 255; } visT.needsUpdate = true;
+        let news = false;
+        for (const r of R) { const k = r.tiles.some((t) => { const i = g.index(t); return visNow[i]! > 0 || visTo[i]! > 0; }); if (k !== r.known) { r.known = k; news = true; } }
+        if (news) { show(); doorAt.forEach((_, i) => writeDoor(i)); } }
       if (cutMoves) {
         cutMoves = false;
         cutOn += (cutGoal - cutOn) * Math.min(1, dt * 7); if (Math.abs(cutGoal - cutOn) < 0.01) cutOn = cutGoal; else cutMoves = true;
@@ -326,7 +434,7 @@ export function buildDeck(g: Grid, kit: Kit, renderer: THREE.WebGLRenderer, seed
       }
       for (const f of drift) { f.s.forEach((s, i) => { p0.copy(s.p); p0.y += Math.sin(time * 0.11 + s.f) * 0.12; p0.x += Math.sin(time * 0.07 + s.f * 2) * 0.1; q0.setFromAxisAngle(s.a, time * s.w + s.f); f.m.setMatrixAt(i, m4.compose(p0, q0, one)); }); f.m.instanceMatrix.needsUpdate = true; }
     },
-    dispose() { for (const o of geos) o.dispose(); mat.dispose(); dec.dispose(); grid.dispose(); visT.dispose(); cutT.dispose(); sun?.dispose(); group.removeFromParent(); },
+    dispose() { for (const o of geos) o.dispose(); mat.dispose(); dec.dispose(); pane?.dispose(); grid.dispose(); visT.dispose(); cutT.dispose(); sun?.dispose(); group.removeFromParent(); },
   };
   return lvl;
 }

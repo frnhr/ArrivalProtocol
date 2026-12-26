@@ -1,6 +1,6 @@
 /* Screens outside the deck. Sizes are in em of .scr, which follows the window. */
 .scr {
-  position: fixed; inset: 0; overflow: hidden; color: var(--ink);
+  position: fixed; inset: 0; overflow: hidden; pointer-events: auto; color: var(--ink);
   font: 400 clamp(12.5px, calc(6px + .35vw + .3vh), 18px)/1.45 var(--mono);
   font-feature-settings: 'calt' 0, 'liga' 0; font-variant-numeric: tabular-nums; -webkit-font-smoothing: antialiased;
   user-select: none; cursor: default;

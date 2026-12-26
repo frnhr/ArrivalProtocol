@@ -5,7 +5,7 @@ import { Grid, TILE } from './grid';
 import { LineBatch, lineEnv, type Ink } from './lines';
 import type { Units } from './units';
 
-const PALE = 0xc8d0ce, DULL = 0xa34b3a, PLAN = 0x7f97a6, AMBER = 0xb99a62;
+const THREAT = 0xe0634a, PALE = 0xc8d0ce, DULL = 0xa34b3a, PLAN = 0x7f97a6, AMBER = 0xb99a62;
 const Y = 0.045;
 
 /** Everything drawn on the floor by the desk, after exposure: thin, flat, no glow. */
@@ -50,9 +50,9 @@ export class Marks {
     for (const l of s.lost) for (const i of l.could) could.add(i);
     for (const i of could) {
       const [x, y] = g.tile(i), X = x * TILE, Z = y * TILE;
-      for (let k = 0; k < 4; k++) {
-        const c = (k + 0.5) * TILE / 2, a = Math.max(0, c - TILE), b = Math.min(TILE, c);
-        this.hatch.line([X + a, Y, Z + c - a], [X + b, Y, Z + c - b], { color: DULL, alpha: 0.5, px: 1.2 });
+      for (let k = 0; k < 6; k++) {
+        const c = (k + 0.5) * TILE / 3, a = Math.max(0, c - TILE), b = Math.min(TILE, c);
+        this.hatch.line([X + a, Y, Z + c - a], [X + b, Y, Z + c - b], { color: DULL, alpha: 0.3, px: 1 });
       }
       for (const [dx, dy, x0, z0, x1, z1] of [[1, 0, TILE, 0, TILE, TILE], [-1, 0, 0, 0, 0, TILE], [0, 1, 0, TILE, TILE, TILE], [0, -1, 0, 0, TILE, 0]] as const)
         if (!could.has(g.index([x + dx, y + dy])) || !g.inside(x + dx, y + dy)) this.hatch.line([X + x0, Y, Z + z0], [X + x1, Y, Z + z1], { color: DULL, alpha: 0.65, px: 1.2 });
@@ -69,16 +69,53 @@ export class Marks {
     this.hover = h;
     this.reach.clear();
     if (h.walk) {
-      for (const t of h.walk.tiles) this.bracket(this.reach, t, { color: PALE, alpha: 0.55, px: 1.2 }, 0.13, 0.17);
-      if (h.walk.path?.length) this.reach.poly(h.walk.path.map((t) => g.pos(t, Y)), { color: PALE, alpha: 0.9, px: 1.6 });
+      // The ground in reach: one fine border around all of it, and a point in the middle of each tile.
+      const can = new Set(h.walk.tiles.map((t) => g.index(t))), who = this.where(h.walk.tiles, h.walk.path);
+      if (who) can.add(g.index(who));
+      const rim: Ink = { color: PALE, alpha: 0.62, px: 1.2 }, I = 0.07;
+      for (const i of can) {
+        const [x, y] = g.tile(i), X = x * TILE, Z = y * TILE, open = [[1, 0], [0, 1], [-1, 0], [0, -1]].map(([dx, dy]) => g.inside(x + dx!, y + dy!) && can.has(g.index([x + dx!, y + dy!])) && !(g.wallBetween(x, y, x + dx!, y + dy!) && !g.doorBetween(x, y, x + dx!, y + dy!)));
+        const x0 = X + (open[2] ? 0 : I), x1 = X + TILE - (open[0] ? 0 : I), z0 = Z + (open[3] ? 0 : I), z1 = Z + TILE - (open[1] ? 0 : I);
+        if (!open[0]) this.reach.line([x1, Y, z0], [x1, Y, z1], rim);
+        if (!open[2]) this.reach.line([x0, Y, z0], [x0, Y, z1], rim);
+        if (!open[1]) this.reach.line([x0, Y, z1], [x1, Y, z1], rim);
+        if (!open[3]) this.reach.line([x0, Y, z0], [x1, Y, z0], rim);
+        const cx = X + TILE / 2, cz = Z + TILE / 2;
+        this.reach.line([cx - 0.035, Y, cz], [cx + 0.035, Y, cz], { color: PALE, alpha: 0.5, px: 2 });
+      }
+      if (h.walk.path?.length) {
+        // The way there: a full line, an open square where it ends.
+        const p = h.walk.path.map((t) => g.pos(t, Y)), end = p[p.length - 1]!, ink: Ink = { color: 0xeef2ef, alpha: 1, px: 2.4 }, r = 0.2;
+        const prev = p[p.length - 2]; if (prev) { const d = prev.clone().sub(end), m = Math.max(Math.abs(d.x), Math.abs(d.z)); p[p.length - 1] = end.clone().addScaledVector(d, r / m); }
+        this.reach.poly(p, ink);
+        for (const [ax, az, bx, bz] of [[-r, -r, r, -r], [r, -r, r, r], [r, r, -r, r], [-r, r, -r, -r]] as const) this.reach.line([end.x + ax, Y, end.z + az], [end.x + bx, Y, end.z + bz], ink);
+      }
     }
     this.reach.done();
     this.threat.clear();
     for (const t of h.forecast?.threats ?? []) {
-      if (t.path.length > 1) this.threat.poly(t.path.map((p) => g.pos(p, Y + 0.01)), { color: DULL, alpha: 0.95, px: 1.5, dash: 0.34 });
+      if (t.path.length < 2) continue;
+      // Theirs: no line at all but arrowheads in a row, closing on a barred stop.
+      const p = t.path.map((q) => g.pos(q, Y + 0.01)), ink: Ink = { color: THREAT, alpha: 1, px: 1.9 };
+      for (let i = 1; i < p.length; i++) {
+        const a = p[i - 1]!, d = p[i]!.clone().sub(a), len = d.length(), n = Math.max(1, Math.round(len / 0.5)); d.normalize();
+        for (let k = 0; k < n; k++) {
+          const c = a.clone().addScaledVector(d, (k + 0.75) * len / n), s = 0.11;
+          if (i === p.length - 1 && k === n - 1) continue;
+          for (const e of [1, -1]) this.threat.line([c.x - d.x * s - d.z * s * e, c.y, c.z - d.z * s + d.x * s * e], c, ink);
+        }
+        if (i === p.length - 1) { const e = p[i]!.clone().addScaledVector(d, -0.2); this.threat.line([e.x - d.z * 0.3, e.y, e.z + d.x * 0.3], [e.x + d.z * 0.3, e.y, e.z - d.x * 0.3], { ...ink, px: 2.4 }); }
+      }
     }
     this.threat.done();
   }
+
+  /** Where the walker stands: the tile the way starts from, when it starts outside the ground in reach. */
+  private where(tiles: Tile[], path: Tile[] | null): Tile | null {
+    const s = this.stands; void tiles;
+    return path?.[0] ?? s;
+  }
+  private stands: Tile | null = null;
 
   private end(ref: FolderRef, from: THREE.Vector3, g: Grid, units: Units): THREE.Vector3 | null {
     if ('unit' in ref) { const v = units.get(ref.unit); return v ? v.actor.chest(new THREE.Vector3()) : null; }
@@ -89,6 +126,7 @@ export class Marks {
     this.time += dt;
     const b = this.live.clear(), h = this.hover, sel = units.get(this.selected);
     const at = (p: THREE.Vector3): Tile => [p.x / TILE - 0.5, p.z / TILE - 0.5];
+    this.stands = sel ? g.at(sel.pos.x, sel.pos.z) : null;
     if (sel) this.bracket(b, at(sel.pos), { color: 0xe6ebe8, alpha: 0.95, px: 1.8 }, 0.16, 0.26);
     for (const v of units.all()) {
       if (v === sel || !v.shown) continue;

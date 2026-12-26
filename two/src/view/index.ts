@@ -37,6 +37,8 @@ export function createDeckView(renderer: THREE.WebGLRenderer, canvas: HTMLCanvas
   let grid: Grid | null = null, level: LevelView | null = null, units: Units | null = null, playback: Playback | null = null, state: State | null = null;
   let kit: ActorKit | null = null, lamps: Lamps | null = null, lost = false, frame = 0, sweep = 0, sunK = 0, sunTo = 0, eye = false, haze = 0, stir = true, primed = false;
   const doors = new Map<string, { k: number; to: number }>();
+  /** The rooms as they are at this moment of a playback. */
+  let aired: State | null = null;
 
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFShadowMap;
@@ -45,12 +47,12 @@ export function createDeckView(renderer: THREE.WebGLRenderer, canvas: HTMLCanvas
   const makeLamps = (): void => {
     if (lamps) { scene.remove(lamps.group); lamps.dispose(); }
     primed = false;
-    lamps = new Lamps(q.shadows, q.cheap, q.map, level?.cookie ?? null);
+    lamps = new Lamps(q.shadows, q.cheap, q.map);
     scene.add(lamps.group);
   };
 
   const place = (s: State, snap: boolean): void => {
-    state = s;
+    state = s; aired = null;
     if (!grid || !units || !level) return;
     units.sync(s, grid, true);
     know.set(s, snap);
@@ -70,14 +72,15 @@ export function createDeckView(renderer: THREE.WebGLRenderer, canvas: HTMLCanvas
   };
 
   const lampPoses = (): LampPose[] => {
-    const out: LampPose[] = [];
+    const out: LampPose[] = [], film = rig.acting?.air ?? 1, lead = rig.acting?.lead;
     if (!units || !state || !grid) return out;
     for (const v of units.all()) {
       if (v.glow < 0.02) continue;
       const p = new THREE.Vector3(), d = new THREE.Vector3();
       v.actor.beam(p, d);
+      if (v.beamAt) d.copy(v.beamAt).sub(p).normalize();
       const at = grid.at(v.pos.x, v.pos.z);
-      out.push({ id: v.u.id, pos: p, dir: d, power: v.glow, air: roomAir(state, grid.roomId(at)) ? 1 : 0, own: v.u.kind === 'crew' });
+      out.push({ id: v.u.id, pos: p, dir: d, power: v.glow * (!lead ? 1 : lead.who === v.u.id ? lead.gain : v.u.kind === 'crew' ? lead.rest : 1), air: roomAir(aired ?? state, grid.roomId(at)) ? film : 0, own: v.u.kind === 'crew', ...(lead?.who === v.u.id ? { cone: lead.cone } : {}) });
     }
     return out;
   };
@@ -117,10 +120,12 @@ export function createDeckView(renderer: THREE.WebGLRenderer, canvas: HTMLCanvas
       playback = new Playback({
         grid: g, units, fx, rig, know,
         door: (id, open) => { const d = doors.get(id); if (d) d.to = open ? 1 : 0; },
-        rooms: (now) => { lv.apply(now, false); know.set(now, false); },
+        rooms: (now) => { aired = now; lv.apply(now, false); know.set(now, false); },
         sun: (lit) => { sunTo = lit ? 1 : 0; },
         haze: (k) => { haze = k; },
+        seize: (who, secs) => { if (who === marks.selected) helmet.seize(secs); },
       }, s);
+      playback.calm = calm;
       place(s, true);
       const first = s.units.find((u) => u.kind === 'crew');
       rig.setZoom(16, true);
@@ -141,10 +146,15 @@ export function createDeckView(renderer: THREE.WebGLRenderer, canvas: HTMLCanvas
       marks.setHover({ who: null, walk: null, over: null, link: null, aim: null, forecast: null }, grid);
       const p = playback;
       try { await p.play(events, after, onEvent); } finally {
-        if (playback === p) { rig.cut(); marks.tether = null; p.reset(after); place(after, false); }
+        if (playback === p) { rig.cut(); marks.tether = null; p.reset(after); place(after, false);
+          // Their turn may have led the picture away: whoever is to act next has to be in it.
+          const v = units?.get(marks.selected);
+          if (v && v.shown && after.phase === 'ours') rig.follow(v.pos);
+        }
       }
     },
     skip() { playback?.skip(); },
+    setCalm(b) { calm = b; if (playback) playback.calm = b; if (b) rig.cut(); },
 
     setHover(h: Hover) { if (grid) marks.setHover(h, grid); else marks.hover = h; },
     select(who) {
@@ -212,7 +222,10 @@ export function createDeckView(renderer: THREE.WebGLRenderer, canvas: HTMLCanvas
       frame++;
       playback?.time.update(dt);
       units.update(dt, grid, rig.cam);
+      rig.screen(canvas.clientWidth, canvas.clientHeight);
       rig.update(dt);
+      fx.rim = rig.acting?.rim ?? null;
+      know.uniforms.kSpill.value = rig.acting ? rig.acting.fill ?? 0.45 : 1;
       let moving = playback?.playing || stir;
       for (const [id, d] of doors) {
         if (d.k === d.to) continue;
@@ -231,7 +244,7 @@ export function createDeckView(renderer: THREE.WebGLRenderer, canvas: HTMLCanvas
       know.update(dt);
       const poses = lampPoses();
       // Idle breathing only needs its shadows drawn again now and then.
-      lamps.update(poses, rig.acting ? rig.cam.position : rig.at, moving || frame % 3 === 0, know);
+      lamps.update(poses, rig.acting ? rig.cam.position : rig.at, moving, know);
       level.beams?.(lamps.live);
       const h = renderer.getDrawingBufferSize(size).y;
       fx.update(dt, rig.acting ? rig.cam.position : rig.at, lamps.live, h / Math.tan(THREE.MathUtils.degToRad(rig.cam.fov / 2)), q.dust, !level.beams);
@@ -250,15 +263,15 @@ export function createDeckView(renderer: THREE.WebGLRenderer, canvas: HTMLCanvas
       renderer.info.autoReset = false; renderer.info.reset();
       const sel = units.get(marks.selected);
       // The first picture of new lamps makes their shadow maps; the helmet picture only borrows them.
-      const alive = primed && sel && sel.u.kind === 'crew';
+      const alive = primed && sel && (sel.u.kind === 'crew' || helmet.seized);
       const lens = size.y / Math.tan(THREE.MathUtils.degToRad(rig.cam.fov / 2));
       if (!eye) level.eyes?.(true);
       fx.lens(330);
       const own = sel?.actor.root.visible ?? false;
-      helmet.update(step, scene, alive ? (c) => { sel.actor.eyes(V, W); c.position.copy(V).addScaledVector(W, 0.06); c.up.set(0, 1, 0); c.lookAt(V.add(W)); sel.actor.root.visible = false; } : null, alive && sel.u.breath !== null ? 0.6 : 0);
+      helmet.update(step, scene, alive ? (c) => { sel.actor.eyes(V, W); c.position.copy(V).addScaledVector(W, 0.06); c.up.set(0, 1, 0); c.lookAt(V.add(W)); sel.actor.root.visible = false; } : null, alive && sel.u.breath !== null ? 0.6 : helmet.seized ? 0.8 : 0);
       if (sel) sel.actor.root.visible = own;
       if (!eye) level.eyes?.(false);
-      fx.lens(lens);
+      fx.lens(lens, size.y);
       post.haze(haze);
       post.render(scene, rig.cam, step);
       primed = true;
@@ -280,6 +293,6 @@ export function createDeckView(renderer: THREE.WebGLRenderer, canvas: HTMLCanvas
       level?.dispose(); units?.dispose(); lamps?.dispose(); fx.dispose(); marks.dispose(); helmet.dispose(); post.dispose();
     },
   };
-  let calls = 0, tris = 0, step = 0.016;
+  let calls = 0, tris = 0, step = 0.016, calm = false;
   return view;
 }

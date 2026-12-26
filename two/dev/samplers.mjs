@@ -12,7 +12,8 @@ await p.addInitScript(() => {
     if (g && !seen.has(g)) {
       const names = [], kinds = [35678, 35679, 35680, 35682, 36289, 36298, 36299, 36306, 36300, 36303, 36308];
       const n = this.getProgramParameter(g, this.ACTIVE_UNIFORMS); let count = 0;
-      for (let i = 0; i < n; i++) { const u = this.getActiveUniform(g, i); if (kinds.includes(u.type)) { count += u.size; names.push(u.name + (u.size > 1 ? `x${u.size}` : '')); } }
+      for (let i = 0; i < n; i++) { const u = this.getActiveUniform(g, i); if (kinds.includes(u.type) && u.name !== 'boneTexture') { // read by the vertex stage only
+        count += u.size; names.push(u.name + (u.size > 1 ? `x${u.size}` : '')); } }
       seen.set(g, { count, names: names.join(' ') });
     }
     return use.call(this, g);

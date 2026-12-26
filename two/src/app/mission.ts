@@ -89,7 +89,7 @@ export function playMission(start: State, t: Tools): Promise<MissionEnd> & { deb
       ui.sync();
       help();
       if (ending) { await new Promise((ok) => setTimeout(ok, 900)); close({ t: 'last', which: ending, state }); return; }
-      if (state.phase === 'over') { await new Promise((ok) => setTimeout(ok, 1100)); close({ t: 'over', state }); return; }
+      if (state.phase === 'over') { await new Promise((ok) => setTimeout(ok, 2600)); close({ t: 'over', state }); return; }
       await papers();
     },
     undo: null,

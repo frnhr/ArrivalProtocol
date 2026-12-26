@@ -4,11 +4,11 @@ import type { Rig, Shot } from './camera';
 import type { Fx } from './fx';
 import { Grid, TILE, hasFile, refKey, yawTo } from './grid';
 import type { Know } from './know';
-import { gunShot, handShot, riseShot, sightShot, ventShot } from './shots';
+import { awayShot, grabShot, gunShot, handShot, riseShot, sightShot, ventShot, type Set as Scene } from './shots';
 import { Timeline, ease, span } from './timeline';
 import type { UnitView, Units } from './units';
 
-const PACE = 0.28;
+const PACE = 0.28, V1 = new THREE.Vector3();
 export interface Stage {
   grid: Grid; units: Units; fx: Fx; rig: Rig; know: Know;
   door(id: string, open: boolean): void;
@@ -16,6 +16,8 @@ export interface Stage {
   rooms(s: State): void;
   sun(lit: boolean): void;
   haze(k: number): void;
+  /** Somebody has hands on this person: their helmet picture suffers. */
+  seize?(who: string, secs: number): void;
 }
 
 /** Acts a list of events. Things that have nothing to do with each other overlap; nothing starts before what came earlier. */
@@ -26,6 +28,12 @@ export class Playback {
   private now: State;
   private after: State;
   playing = false;
+  /** No shots: everything is played in the tactical view. */
+  calm = false;
+  /** The long first sight has been shown. */
+  private met = false;
+  /** People who were just taken, until they have walked away. */
+  private taken = new Set<string>();
   constructor(private readonly s: Stage, state: State) { this.now = structuredClone(state); this.after = state; }
 
   reset(state: State): void { this.now = structuredClone(state); this.after = state; this.busy.clear(); }
@@ -86,19 +94,20 @@ export class Playback {
   }
 
   private film(shot: Shot | null): Promise<void> | null {
-    if (!shot || this.time.hurry || this.used.has(shot.kind)) return null;
+    if (!shot || this.calm || this.time.hurry || this.s.rig.acting || this.used.has(shot.kind)) return null;
     this.used.add(shot.kind);
     const hid = shot.hide ? this.s.units.get(shot.hide) : undefined;
     if (hid) hid.hidden = true;
     return this.reel = this.s.rig.act(shot).then(() => { if (hid) hid.hidden = false; });
   }
+  private get scene(): Scene { return { s: this.now, g: this.s.grid, units: this.s.units.all(), aspect: this.s.rig.cam.aspect }; }
   /** The camera shot that is running, if any. */
   private reel: Promise<void> = Promise.resolve();
   private face(v: UnitView, at: THREE.Vector3): void { v.yawTo = yawTo(v.pos, at); }
   /** Keeps the one who acts in the picture together with the nearest one from the other side. */
-  private follow(v: UnitView): void {
+  private follow(v: UnitView): boolean {
     const foe = v.u.kind !== 'standing';
-    this.s.rig.follow(v.pos, this.s.units.all().filter((o) => o !== v && this.onScreen(o) && (o.u.kind === 'standing') === foe && o.u.kind !== 'body').map((o) => o.pos));
+    return this.s.rig.follow(v.pos, this.s.units.all().filter((o) => o !== v && this.onScreen(o) && (o.u.kind === 'standing') === foe && o.u.kind !== 'body').map((o) => o.pos));
   }
   private onScreen(v: UnitView | undefined): boolean { return !!v && (v.shown || v.forced); }
 
@@ -111,6 +120,8 @@ export class Playback {
         const d = this.now.doors.find((q) => q.id === e.door);
         if (d) d.open = e.open;
         this.s.door(e.door, e.open);
+        // One of ours looks in: what the open door shows is there at once.
+        if (e.open && this.now.phase === 'ours') { const p = grid.doorPos(e.door); if (p) this.reveal(p, false, 7.5); }
         on(e);
         await T.wait(e.open ? 0.22 : 0.05);
         return;
@@ -118,16 +129,18 @@ export class Playback {
       case 'lamp': { const v = units.get(e.who); if (v) { v.u.lamp = e.on; v.actor.act('use', 0.6); } on(e); await T.wait(0.25); return; }
       case 'file': await this.file(e, on); return;
       case 'gone': this.moveFile(e.file, e.from, null); on(e); await T.wait(0.12); return;
-      case 'shot': await this.shot(e, all[i + 1], on); return;
+      case 'shot': await this.shot(e, all, i, on); return;
       case 'fall': {
         const v = units.get(e.who);
         on(e);
         if (!v) return;
         v.actor.look(null);
-        v.actor.act('fall', 1.5);
-        await T.wait(0.35);
+        const filmed = rig.acting?.kind === 'shot';
+        v.twist = 0;
+        v.actor.act('fall', filmed ? 2.3 : 1.9);
+        await T.wait(filmed ? 0.7 : 0.35);
         v.u.kind = 'body'; v.u.wrecked = e.why === 'shot'; v.u.lamp = v.u.lamp && hasFile(v.u, 'light');
-        await T.wait(0.95);
+        await (filmed ? this.reel : T.wait(1.1));
         return;
       }
       case 'sign': {
@@ -139,22 +152,23 @@ export class Playback {
         await T.wait(seen ? 0.45 : 0.05);
         on(e);
         v.u.kind = 'standing';
-        const film = seen ? this.film(riseShot(this.now, grid, v)) : null;
-        v.actor.act(rises ? 'stand_up' : 'grabbed', film ? 2.1 : 1.3);
+        if (!rises) { this.s.seize?.(e.who, 3.2); this.taken.add(e.who); }
+        const film = seen ? this.film(rises ? riseShot(this.scene, v, by) : grabShot(this.scene, v, by)) : null;
+        v.actor.act(rises ? 'stand_up' : 'grabbed', film ? (rises ? 2.7 : 2.4) : 1.5);
         await (film ?? T.wait(seen ? 1.2 : 0.05));
         return;
       }
       case 'back': { const v = units.get(e.who); on(e); if (v) { v.u.kind = v.u.kind === 'standing' ? 'crew' : v.u.kind; v.actor.act('taken', 0.8); } await T.wait(0.6); return; }
       case 'vent': {
         const tiles = grid.roomTiles(e.room).map((t) => grid.pos(t)), c = grid.roomCentre(e.room), exit = this.vent(e.room, c);
-        const film = tiles.some((p) => know.visible(grid.index(grid.at(p.x, p.z)))) ? this.film(ventShot(this.now, grid, e.room, exit)) : null;
+        const film = tiles.some((p) => know.visible(grid.index(grid.at(p.x, p.z)))) ? this.film(ventShot(this.scene, e.room, exit)) : null;
         on(e);
         if (!film) rig.follow(c);
         await T.wait(film ? 0.35 : 0.05);
         if (!T.hurry) fx.vent(tiles, exit);
         this.s.rooms(this.now);
         for (const v of units.all()) if (tiles.some((p) => p.distanceTo(v.pos) < 0.8)) v.actor.act('taken', 0.9);
-        const white = T.run(1.3, (k) => this.s.haze(Math.sin(Math.min(1, k * 1.15) * Math.PI) ** 2 * 0.55));
+        const white = T.run(1.1, (k) => this.s.haze(Math.sin(Math.min(1, k * 1.25) * Math.PI) ** 2 * 0.12));
         await (film ?? white);
         return;
       }
@@ -171,23 +185,11 @@ export class Playback {
         if (v) { const u = this.after.units.find((q) => q.id === e.who); if (u && v.u.kind !== 'standing') v.u.found = true; v.shown = v.forced = true; }
         on(e);
         if (!v) return;
-        const lone = v.u.kind === 'standing', film = e.first && lone && by && by !== v ? this.film(sightShot(by, v)) : null;
+        const lone = v.u.kind === 'standing', film = e.first && lone && by && by !== v && !this.calm ? this.meet(by, v) : null;
         if (by && by !== v) { this.face(by, v.pos); by.actor.look(v.pos.clone().setY(1.6)); }
         if (!film) { this.follow(v); await T.wait(e.first ? 0.45 : 0.15); return; }
-        if (by) by.yaw = by.yawTo;
-        const eye = by!.pos.clone().setY(1.7), was = v.yawTo;
-        void T.wait(0.7).then(() => {
-          if (!rig.acting) return;
-          // A neck turns only so far: the rest is done by the whole suit, slowly.
-          const want = yawTo(v.pos, eye), off = Math.atan2(Math.sin(want - v.yaw), Math.cos(want - v.yaw));
-          if (Math.abs(off) > 0.8) { v.yawTo = want - Math.sign(off) * 0.7; v.slow = 2.2; }
-          v.actor.look(eye);
-          v.actor.act('turn_head', 1.3);
-        });
         await film;
-        v.slow = 9; v.yaw = v.yawTo = was;
-        const known = this.after.units.find((q) => q.id === e.who)?.aware;
-        if (!known) v.actor.look(null);
+        if (!this.after.units.find((q) => q.id === e.who)?.aware) v.actor.look(null);
         return;
       }
       case 'aware': {
@@ -206,11 +208,30 @@ export class Playback {
     }
   }
 
-  /** Air leaves through the hull in the airlock, otherwise away through the nearest door. */
+  /** First sight. For the time of the shot it stands with its back or its side to us: the rules do not care which way it faces. */
+  private meet(by: UnitView, v: UnitView): Promise<void> | null {
+    const was = v.yaw, wasTo = v.yawTo, mine = by.yaw, to = yawTo(v.pos, by.pos), off = Math.atan2(Math.sin(v.yaw - to), Math.cos(v.yaw - to));
+    // Never square on: the helmet has to have some way to go.
+    const at = Math.sign(off || 1) * THREE.MathUtils.clamp(Math.abs(off), 1.6, 1.95);
+    // The place where it stands is seen together with it.
+    this.reveal(by.pos, false, 7.5); this.reveal(v.pos, false, 2.5);
+    by.yaw = by.yawTo;
+    v.yaw = v.yawTo = to + at;
+    v.actor.look(null); by.actor.look(null);
+    const shot = sightShot(this.scene, by, v, !this.met), end = shot?.end;
+    if (shot) shot.end = () => { end?.(); v.yaw = was; v.yawTo = wasTo; };
+    const film = this.film(shot);
+    if (!film) { v.yaw = was; v.yawTo = wasTo; by.yaw = mine; by.actor.look(v.pos.clone().setY(1.6)); return null; }
+    this.met = true;
+    return film;
+  }
+
+  /** Air leaves through the hull in the airlock, otherwise away through the nearest door, an open one first. */
   private vent(room: string, c: THREE.Vector3): THREE.Vector3 {
     const g = this.s.grid, def = g.deck.rooms.find((r) => r.id === room);
-    if (def?.kind === 'airlock') return c.clone().setX(Math.min(...g.roomTiles(room).map((t) => t[0])) * TILE);
-    return g.panel(room, c).setY(1);
+    if (def?.kind === 'airlock') return c.clone().setX(Math.min(...g.roomTiles(room).map((t) => t[0])) * TILE).setY(1);
+    const doors = g.deck.doors.filter((d) => g.roomId(d.a) === room || g.roomId(d.b) === room).map((d) => ({ p: g.doorPos(d.id, 1)!, shut: this.now.doors.find((q) => q.id === d.id)?.open ? 0 : 1 }));
+    return doors.sort((a, b) => a.shut - b.shut || a.p.distanceTo(c) - b.p.distanceTo(c))[0]?.p ?? g.panel(room, c).setY(1);
   }
 
   private async walk(who: string, path: Tile[], seen: boolean): Promise<void> {
@@ -222,10 +243,26 @@ export class Playback {
     for (let i = 1; i < pts.length; i++) len.push(len[i - 1]! + pts[i]!.distanceTo(pts[i - 1]!));
     const total = len[len.length - 1]!;
     if (!seen && !this.onScreen(v)) { v.pos.copy(pts[pts.length - 1]!); v.u.at = last; await T.wait(0.02); return; }
-    v.walking = true;
     v.actor.look(null);
+    // On their turn the camera is there before the boots move.
+    if (!ours && !T.hurry && !this.s.rig.acting) {
+      const from = path.findIndex((t) => know.visible(grid.index(t)) || this.after.visible[grid.index(t)]);
+      if (from >= 0 && this.s.rig.follow(grid.pos(path[from]!))) await T.wait(0.4);
+    }
+    // Somebody we knew: the first steps are watched from where they were taken.
+    let slow = 0, part = 0;
+    if (this.taken.delete(who) && seen) {
+      let n = 0;
+      while (n + 1 < path.length && (know.visible(grid.index(path[n + 1]!)) || this.after.visible[grid.index(path[n + 1]!)])) n++;
+      const way = Math.min(total, 3.6), upto = pts[Math.min(n, pts.length - 1)]!;
+      if (this.film(awayShot(this.scene, v, upto, way / 1.15))) { slow = way / 1.15; part = way / total; v.yaw = v.yawTo = yawTo(pts[0]!, pts[1] ?? pts[0]!); v.actor.gait?.(2.4); }
+    }
+    v.walking = true;
     let step = -1;
-    await T.run(total / TILE * PACE * (ours ? 1 : 1.25), (k) => {
+    const quick = total * (1 - part) / TILE * PACE * (ours ? 1 : 1.25), len2 = slow + quick;
+    await T.run(len2, (q) => {
+      const t = q * len2, k = q >= 1 || !slow ? q : t < slow ? t / slow * part : part + (t - slow) / quick * (1 - part);
+      if (slow && t >= slow) v.actor.gait?.(0);
       const d = k * total;
       let i = 1;
       while (i < len.length - 1 && len[i]! < d) i++;
@@ -240,22 +277,23 @@ export class Playback {
       if (!this.time.hurry && (ours || v.forced)) this.follow(v);
     });
     v.u.at = last;
+    if (slow) v.actor.gait?.(0);
     v.walking = false;
     v.rest = 0.16;
     if (!ours) v.shown = v.forced;
   }
 
   /** What the walker's lamp opens up is uncovered as they come near, not before. */
-  private reveal(p: THREE.Vector3, done: boolean): void {
+  private reveal(p: THREE.Vector3, done: boolean, tiles = 5.2): void {
     const g = this.s.grid, n = this.now, q = new THREE.Vector3();
     let any = false;
     for (let i = 0; i < n.visible.length; i++) {
       if (n.visible[i] || !this.after.visible[i]) continue;
-      if (!done && g.pos(g.tile(i), 0, q).distanceTo(p) > 5.2 * TILE) continue;
+      if (!done && g.pos(g.tile(i), 0, q).distanceTo(p) > tiles * TILE) continue;
       n.visible[i] = n.explored[i] = true;
       any = true;
     }
-    if (any) this.s.know.set(n, false);
+    if (any) this.s.rooms(n);
   }
 
   private spot(r: FolderRef, near: THREE.Vector3): THREE.Vector3 {
@@ -284,29 +322,34 @@ export class Playback {
     else if (by && dst && dst !== by) this.face(by, dst.pos);
     if (touch && e.how === 'taken') this.face(victim!, hand!.pos);
     if (base) rig.follow(base.pos);
-    const film = touch && (e.how === 'steal' || e.how === 'taken') ? this.film(handShot(this.now, grid, hand!, victim!)) : null;
-    const slow = film ? 1.9 : e.how === 'move' ? 0.75 : 0.95;
+    const film = touch && (e.how === 'steal' || e.how === 'taken') ? this.film(handShot(this.scene, hand!, victim!, e.how === 'steal')) : null;
+    const slow = film ? (e.how === 'taken' ? 2.2 : 1.35) : e.how === 'move' ? 0.75 : 0.95;
     if (film) { by!.yaw = by!.yawTo; if (e.how === 'taken') victim!.yaw = victim!.yawTo; }
-    by?.actor.act(touch ? 'take' : 'use', slow * 0.95);
+    by?.actor.act(touch ? 'take' : 'use', slow);
     let card: THREE.Group | null = null, told = false;
     const p = new THREE.Vector3(), a = new THREE.Vector3(), b = new THREE.Vector3();
-    const grab = 0.4, home = 0.74;
+    const grab = 0.43, home = 0.76;
     // An arm is shorter than a tile: whoever takes leans in and steps back.
     const from = hand?.pos.clone(), lean = touch ? hand!.pos.clone().lerp(victim!.pos, Math.max(0, 1 - 1.02 / hand!.pos.distanceTo(victim!.pos))) : null;
     await T.run(slow, (k) => {
       if (lean) hand!.pos.lerpVectors(from!, lean, ease(span(k, 0, grab * 0.9)) - ease(span(k, 0.68, 0.98)));
       if (k < grab) return;
-      if (!told) { told = true; if (victim) victim.actor.act('taken', slow * 0.5); this.moveFile(e.file, e.from, e.to); on(e); }
+      if (!told) { told = true; if (victim) victim.actor.act('taken', film ? 1 : 0.7);
+        if (e.how === 'taken' && victim) this.s.seize?.(victim.u.id, 0.9);
+        this.moveFile(e.file, e.from, e.to);
+        if (victim && e.file.kind === 'light' && !hasFile(victim.u, 'light')) victim.blackout();
+        on(e); }
       if (k >= 1) return;
       card ??= fx.card(e.file.kind);
       a.copy(this.spot(e.from, near));
       const carrier = by ?? dst ?? src;
       if (k < home && carrier) {
         carrier.actor.hand(b);
-        if (touch) p.copy(b); else p.lerpVectors(a, b, ease(span(k, grab, home)));
+        // Between the fingertips, the painted edge towards us.
+        if (touch) p.copy(b).addScaledVector(V1.copy(a).sub(b).setY(0).normalize(), 0.1 * (1 - span(k, 0.55, home))); else p.lerpVectors(a, b, ease(span(k, grab, home)));
       } else { if (carrier) carrier.actor.hand(a); p.lerpVectors(a, this.spot(e.to, near), ease(span(k, home, 0.98))); }
       card.position.copy(p);
-      card.rotation.set(0.4 + k, k * 2.2, 0.3);
+      if (touch) card.rotation.set(0.5, hand!.yaw + 0.9 + k * 0.5, 0.35 + k * 0.4); else card.rotation.set(0.4 + k, k * 2.2, 0.3);
       if (k > 0.96) card.scale.setScalar(1.5 * (1 - span(k, 0.96, 1)));
       this.tether = !touch || k >= home ? [k < home ? a.clone() : p.clone(), k < home ? p.clone() : this.spot(e.to, near)] : null;
     });
@@ -317,14 +360,14 @@ export class Playback {
   /** A thin line along which a file is drawn when nobody carries it. */
   tether: [THREE.Vector3, THREE.Vector3] | null = null;
 
-  private async shot(e: Extract<Event, { t: 'shot' }>, next: Event | undefined, on: (e: Event) => void): Promise<void> {
-    const { units, fx, grid } = this.s, by = units.get(e.who), at = units.get(e.target), T = this.time;
+  private async shot(e: Extract<Event, { t: 'shot' }>, all: Event[], i: number, on: (e: Event) => void): Promise<void> {
+    const { units, fx, rig } = this.s, by = units.get(e.who), at = units.get(e.target), T = this.time;
     if (!by || !at) { on(e); return; }
     this.face(by, at.pos);
     by.aiming = true;
-    const film = this.film(gunShot(this.now, grid, by, at));
+    const falls = e.hit && all.slice(i + 1, i + 6).some((q) => q.t === 'fall' && q.who === e.target), film = this.film(gunShot(this.scene, by, at, falls));
     if (film) by.yaw = by.yawTo; else this.follow(by);
-    await T.wait(film ? 0.85 : 0.5);
+    await T.wait(film ? 0.95 : 0.5);
     const from = by.actor.muzzle(new THREE.Vector3()), to = at.actor.chest(new THREE.Vector3()), dir = to.clone().sub(from).normalize();
     by.actor.act('fire', 0.45);
     if (!T.hurry) {
@@ -332,9 +375,19 @@ export class Playback {
       if (e.hit) fx.hit(to, dir, true, this.airAt(at)); else fx.spark(to.clone().addScaledVector(new THREE.Vector3(-dir.z, 0.2, dir.x), 0.5).addScaledVector(dir, 0.8), dir);
     }
     on(e);
+    const lit = hasFile(at.u, 'light');
     for (const f of e.burned) this.moveFile(f, { unit: e.target }, null);
-    if (e.hit && next?.t !== 'fall') at.actor.act('taken', 0.7);
-    if (next?.t === 'fall') { by.aiming = false; await T.wait(0.12); return; }
+    if (lit && !hasFile(at.u, 'light')) at.blackout();
+    if (film) rig.kick(0.05);
+    // Nothing weighs anything: both are pushed apart, and the boots pull them back.
+    const mine = by.pos.clone(), theirs = at.pos.clone(), push = dir.clone().setY(0).normalize();
+    void T.run(1.1, (k) => {
+      const w = Math.sin(Math.min(1, k * 3) * Math.PI / 2) * (1 - ease(span(k, 0.3, 1)));
+      by.pos.copy(mine).addScaledVector(push, -0.11 * w);
+      if (e.hit) at.pos.copy(theirs).addScaledVector(push, 0.16 * w);
+    });
+    if (e.hit && !falls) at.actor.act('taken', 0.8);
+    if (falls) { by.aiming = false; await T.wait(0.12); return; }
     await (film ?? T.wait(0.55));
     by.aiming = false;
   }

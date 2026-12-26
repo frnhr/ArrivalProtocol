@@ -11,7 +11,7 @@ void main() {
   if (pb.w < n) pb = mix(pb, pa, (n - pb.w) / (pa.w - pb.w));
   vec2 sa = pa.xy / pa.w * res, sb = pb.xy / pb.w * res, d = sb - sa;
   float len = max(length(d), 0.0001); d /= len; vec2 s = vec2(-d.y, d.x);
-  float w = style.x + 1.0;
+  float w = style.x + 4.5; // room for the dark edge that keeps a line readable on a pale floor
   vec4 p = position.x < 0.5 ? pa : pb;
   p.xy += s * position.y * w / res * p.w;
   vTint = tint; vStyle = style; vAcross = position.y * w;
@@ -23,13 +23,14 @@ varying vec4 vTint; varying float vAlong; varying vec3 vStyle; varying float vAc
 uniform sampler2D depth; uniform float hasDepth; uniform vec2 res; uniform float near; uniform float far; uniform float fade;
 float eye(float z) { return near * far / (far - z * (far - near)); }
 void main() {
-  float al = vTint.a * fade * clamp(vStyle.x * 0.5 + 0.5 - abs(vAcross) + 0.5, 0.0, 1.0);
+  float off = abs(vAcross) * 0.5, core = clamp(vStyle.x * 0.5 + 0.5 - off, 0.0, 1.0), edge = (1.0 - smoothstep(vStyle.x * 0.5, vStyle.x * 0.5 + 1.9, off)) * 0.55;
+  float al = vTint.a * fade * max(core, edge);
   if (vStyle.y > 0.0 && fract(vAlong / vStyle.y) > 0.55) discard;
   if (hasDepth > 0.5) {
     float s = eye(texture2D(depth, gl_FragCoord.xy / res).x), m = eye(gl_FragCoord.z);
     if (m > s + 0.07) al *= 0.16;
   }
-  gl_FragColor = vec4(vTint.rgb, al);
+  gl_FragColor = vec4(vTint.rgb * core / max(core, edge + 0.0001), al);
 }`;
 
 export interface LineEnv { res: { value: THREE.Vector2 }; depth: { value: THREE.Texture | null }; hasDepth: { value: number }; near: { value: number }; far: { value: number } }

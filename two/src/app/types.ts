@@ -33,6 +33,8 @@ export interface DeckView {
   /** Act out the events in order. Resolves when the last one is done; `skip()` makes it hurry. Calls onEvent at the moment each one shows. */
   play(events: Event[], after: State, onEvent: (e: Event) => void): Promise<void>;
   skip(): void;
+  /** No camera shots at all: everything is played in the tactical view. */
+  setCalm?(b: boolean): void;
   setHover(h: Hover): void;
   select(who: string | null): void;
   pick(clientX: number, clientY: number): Pick;

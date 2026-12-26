@@ -1,6 +1,6 @@
 import { guestsKnown, odds as oddsOf, pressure, reach, roomAt, roomsNotSeen } from '../../sim';
-import { dist, gridOf } from '../../sim/grid';
-import { at, breathing, litAt, soundZone } from '../../sim/know';
+import { dist, gridOf, paths } from '../../sim/grid';
+import { at, breathing, budget, litAt, soundZone } from '../../sim/know';
 import type { Action, File, FolderRef, Forecast, ManifestStatus, Order, Room, State, Tile, Unit } from '../../sim/types';
 
 // Questions the windows ask of a State. Nothing here changes one.
@@ -159,7 +159,7 @@ export function difference(s: State, now: Forecast, then: Forecast): { text: str
     const kept = a.filter((x) => !b.some((y) => y.file.id === x.file.id));
     const lost = b.filter((x) => !a.some((y) => y.file.id === x.file.id));
     if (kept.length && !lost.length) out.push({ text: `${who} keeps ${names(kept)}.`, better: true });
-    if (lost.length) out.push({ text: `${who} loses ${names(lost)}${kept.length ? ` instead of ${names(kept)}` : ''}.`, better: false });
+    if (lost.length) out.push({ text: `${who} ${kept.length && names(kept) === names(lost) ? 'still ' : ''}loses ${names(lost)}${kept.length && names(kept) !== names(lost) ? ` instead of ${names(kept)}` : ''}.`, better: false });
     const [ca, cb] = [now.choking[u.id], then.choking[u.id]];
     if (ca !== undefined && cb === undefined) out.push({ text: `${who} can breathe.`, better: true });
     if (cb !== undefined && ca === undefined) out.push({ text: `${who} has no air: ${cb} turns.`, better: false });
@@ -180,3 +180,35 @@ export function sunAhead(s: State, turns: number): boolean[] | null {
 }
 
 export const actionKey = (a: Action | null): string => (a ? JSON.stringify(a) : '-');
+
+/** What a file does where it is going, and what stops where it came from: rooms and suits do what their files do. */
+export function effect(s: State, id: number, to: FolderRef): string {
+  const f = findFile(s, id);
+  if (!f || refKey(f.at) === refKey(to)) return '';
+  const kind = f.file.kind;
+  const gains = (r: FolderRef, sign: 1 | -1): string => {
+    if ('cage' in r) return sign > 0 ? 'It is shut in.' : '';
+    const n = (folderFiles(s, r)?.files.filter((x) => x.kind === kind).length ?? 0) + (sign > 0 ? 0 : -1);
+    const who = folderName(s, r);
+    const u = 'unit' in r ? unit(s, r.unit) : undefined;
+    if (kind === 'motor') return u && u.kind !== 'body' ? `${who} walks ${s.rules.walk + s.rules.perMotor * (n + (sign > 0 ? 1 : 0))} tiles.` : '';
+    if (n > 0) return '';
+    if (kind === 'light') return u ? (u.kind === 'crew' && sign > 0 ? `${who} has a lamp.` : u.kind !== 'body' && sign < 0 ? `${who} goes dark.` : '') : `${who} ${sign > 0 ? 'is lit' : 'goes dark'}.`;
+    if (kind === 'air') return u ? (u.kind === 'crew' || u.kind === 'survivor' ? `${who} ${sign > 0 ? 'has air' : 'has no air in the suit'}.` : '') : sign > 0 ? `${who} fills with air.` : `${who} vents.`;
+    if (kind === 'eye') return u ? (u.kind === 'body' ? '' : `${who} ${sign > 0 ? 'sees suits in the dark' : 'loses the eye'}.`) : sign > 0 ? `${who} stays in sight.` : '';
+    if (kind === 'lock') return u ? (sign > 0 ? `${who} cannot move.` : `${who} can move.`) : `The doors of ${who} ${sign > 0 ? 'are sealed' : 'open'}.`;
+    return u ? (sign < 0 && u.kind === 'standing' ? (u.alive !== null ? `${who} is free.` : `${who} falls.`) : '') : `${who} is ${sign > 0 ? 'held' : 'free'}.`;
+  };
+  return [gains(to, 1), gains(f.at, -1)].filter(Boolean).join(' ');
+}
+
+/** Turns this person needs to walk to the airlock during a burn, at today's pace and with nobody in the way; 0 = is in it, null = no way. */
+export function turnsAft(s: State, u: Unit): number | null {
+  const g = gridOf(s.deck), here = at(s, u);
+  if (g.room[here] === g.airlock) return 0;
+  if (has(u.files, 'lock')) return null;
+  const way = paths({ ...s, order: 'burn' }, here, new Uint8Array(g.w * g.h), 4000);
+  const costs = (g.roomTiles[g.airlock] ?? []).map((t) => way.cost[t] ?? -1).filter((c) => c >= 0);
+  return costs.length ? Math.ceil(Math.ceil(Math.min(...costs) / budget(s, u)) / 2) : null;
+}
+export const aftText = (n: number | null): string => (n === null ? 'no way' : n === 0 ? 'in the airlock' : `${n} turn${n === 1 ? '' : 's'}`);

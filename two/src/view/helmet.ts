@@ -23,14 +23,14 @@ void main() {
 /** The small picture from the selected person's helmet: 12 frames a second, grainy, late by a frame. */
 export class Helmet {
   readonly canvas = document.createElement('canvas');
-  readonly cam = new THREE.PerspectiveCamera(62, W / H, 0.05, 40);
+  readonly cam = new THREE.PerspectiveCamera(62, W / H, 0.05, 15);
   private readonly g: CanvasRenderingContext2D;
   private readonly rt = new THREE.WebGLRenderTarget(W, H, { type: THREE.HalfFloatType });
   private readonly out = new THREE.WebGLRenderTarget(W, H, { depthBuffer: false });
   private readonly quad: Quad;
   private readonly buf = new Uint8Array(W * H * 4);
   private readonly img: ImageData;
-  private t = 0; private reading = false; private on = false;
+  private t = 0; private hold = 0; private seizeT = 0; private reading = false; private on = false;
   constructor(private readonly r: THREE.WebGLRenderer) {
     this.canvas.width = W; this.canvas.height = H;
     this.g = this.canvas.getContext('2d')!;
@@ -40,10 +40,26 @@ export class Helmet {
   }
   blank(): void { this.on = false; this.g.fillStyle = '#050606'; this.g.fillRect(0, 0, W, H); }
 
+  /** Hands are on this person: the picture comes late, sticks and drops out until they let go. */
+  seize(secs: number): void { this.seizeT = Math.max(this.seizeT, secs); this.hold = 0.12; }
+  get seized(): boolean { return this.seizeT > 0; }
+  private noise(): void {
+    const g = this.g, y = Math.floor(Math.random() * H);
+    g.fillStyle = '#070808'; g.fillRect(0, 0, W, H);
+    for (let i = 0; i < 26; i++) { const k = Math.floor(18 + Math.random() * 46); g.fillStyle = `rgba(${k},${k + 3},${k},${0.25 + Math.random() * 0.5})`; g.fillRect(Math.random() * W, (y + Math.random() * 40) % H, 20 + Math.random() * 180, 1 + Math.random() * 2); }
+  }
+
   /** `place` puts the camera; returns false when there is no picture. */
   update(dt: number, scene: THREE.Scene, place: ((c: THREE.PerspectiveCamera) => void) | null, bad: number): void {
     if (!place) { if (this.on) this.blank(); return; }
     this.t += dt;
+    if (this.seizeT > 0) {
+      this.seizeT -= dt;
+      if ((this.hold -= dt) > 0) return;
+      const r = Math.random();
+      if (r < 0.1) { this.noise(); this.hold = 0.06 + Math.random() * 0.16; return; }
+      if (r < 0.2) { this.hold = 0.1 + Math.random() * 0.3; return; }
+    }
     if (this.t < 1 / 12 || this.reading) return;
     this.t = 0; this.on = true;
     place(this.cam);

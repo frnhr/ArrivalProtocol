@@ -39,11 +39,11 @@ for (let k = 0; k < Number(many); k++) {
     const s = await p.evaluate(() => (window as any).ap.mission()?.state() ?? null) as State | null;
     if (!s || s.phase === 'over') break;
     let a: Action = here++ > 24 ? { t: 'end' } : choose(s, 'sensible', tick);
-    const no = await p.evaluate((x: Action) => (window as any).ap.mission().host.why(x), a);
+    const no = await p.evaluate((x: Action) => (window as any).ap.mission()?.host.why(x) ?? null, a);
     if (no && a.t === 'order' && a.order === 'burn') a = { ...a, order: 'dock' };
     else if (no) { log('barred', JSON.stringify(a), no); a = { t: 'end' }; }
     if (a.t === 'end') { here = 0; tick.n = 0; }
-    await p.evaluate((x: Action) => { void (window as any).ap.mission().host.act(x); }, a);
+    await p.evaluate((x: Action) => { void (window as any).ap.mission()?.host.act(x); }, a);
   }
   log('actions', n);
   await p.waitForFunction(() => !(window as any).ap.mission(), null, { timeout: 20000 }).catch(() => log('the mission did not close'));

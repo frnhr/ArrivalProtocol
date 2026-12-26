@@ -2,7 +2,7 @@ import type { File, Forecast, Order, State, Unit } from '../../sim/types';
 import { cls, esc, folderHtml, glyph, type FolderModel, type FolderRow } from '../kit';
 import {
   APPROACH_AFTER, clockText, count, countText, distance, folderFiles, breathes, has, isVisible, nameOf, odds, outcome, placeOf, refKey, room, roomIdAt, roomName, short,
-  signedBy, statusOf, sunAhead, takings, TURN_SECONDS, unit, zoneOf, type Near,
+  aftText, signedBy, statusOf, turnsAft, sunAhead, takings, TURN_SECONDS, unit, zoneOf, type Near,
 } from './read';
 
 export type Verb = 'walk' | 'file' | 'shoot' | 'hold';
@@ -89,6 +89,10 @@ export function personHtml(l: Look, u: Unit, density: Density, lampWhy: string |
   if (choking !== undefined && u.breath === null) lines.push({ text: `Out of air in ${choking} turn${choking === 1 ? '' : 's'}.`, as: 'harm' });
   if (has(u.files, 'lock')) lines.push({ text: 'The joints are sealed. Cannot act.', as: 'harm' });
   if (u.free >= 1) lines.push({ text: `${Math.floor(u.free)} free step${u.free >= 2 ? 's' : ''} left of the last walk.` });
+  if (s.order === 'burn' && s.phase !== 'over') {
+    const n = turnsAft(s, u);
+    lines.push(n === 0 ? { text: 'In the airlock. Goes home.' } : n === null ? { text: 'No way to the airlock.', as: 'harm' } : { text: `${n} turn${n === 1 ? '' : 's'} to the airlock. ${s.clock} left.`, ...(n > s.clock ? { as: 'harm' as const } : {}) });
+  }
   if (u.hold) lines.push({ text: 'Holding. Fires at the first that moves.' });
   const hasLight = has(u.files, 'light');
   const lamp = `<button type="button" class="${cls('dk-lamp', u.lamp && hasLight && 'is-on')}" data-lamp="${u.id}" data-key="lamp/${u.id}" role="switch" aria-checked="${u.lamp && hasLight}" ${lampWhy ? `disabled title="${esc(lampWhy)}"` : 'title="L"'}><span>${hasLight ? `lamp ${u.lamp ? 'on' : 'off'}` : 'no lamp'}</span>${hasLight ? '<i></i>' : ''}</button>`;
@@ -96,8 +100,9 @@ export function personHtml(l: Look, u: Unit, density: Density, lampWhy: string |
     key,
     name: u.name,
     kind: '',
-    className: cls('dk-person', picked && 'is-picked', density === 'strip' && !picked && 'is-strip', u.ap === 0 && 'is-done'),
-    meta: `<div class="dk-meta">${pips(u)}<span>${u.rounds} round${u.rounds === 1 ? '' : 's'}</span><span class="${breath.harm ? 'dk-harm' : ''}">${breath.text}</span>${lamp}</div>`,
+    ...(density === 'strip' ? { tail: pips(u) } : {}),
+    className: cls('dk-person', picked && 'is-picked', density === 'strip' && 'is-strip', density === 'strip' && u.files.length + (l.carry?.over === key && l.carry.from !== key ? 1 : 0) <= 3 && 'is-few', u.ap === 0 && 'is-done'),
+    meta: density === 'strip' ? '' : `<div class="dk-meta">${pips(u)}<span>${u.rounds} round${u.rounds === 1 ? '' : 's'}</span><span class="${breath.harm ? 'dk-harm' : ''}">${breath.text}</span>${lamp}</div>`,
     rows: rowsOf(l, key, u.files, (file) => marks(l, key, file)),
     free: freeOf(l, key, u.files.length, u.slots),
     freeRows: density === 'open',
@@ -169,7 +174,7 @@ export function nearHtml(l: Look, me: Unit | undefined, n: Near, doorWhy: string
   });
 }
 
-const burns = (u: Unit): string => u.files.slice(0, 2).map((f) => f.kind).join(' and ') || 'nothing';
+const burns = (u: Unit): string => u.files[0]?.kind ?? 'nothing';
 
 export function shotText(s: State, me: Unit, u: Unit): string {
   const o = odds(s, me, u);
@@ -212,7 +217,7 @@ export function tipHtml(l: Look, u: Unit, me: Unit | undefined, shootWhy: string
 
 // ---------------------------------------------------------------- the top edge
 
-export function topHtml(s: State, narrow: boolean): string {
+export function topHtml(s: State, theirs: boolean, narrow: boolean): string {
   const c = count(s);
   const total = Math.max(s.clock, s.clock + s.turn - 1);
   const ticks = Array.from({ length: total }, (_, i) => `<i class="${i < total - s.clock ? '' : 'is-left'}"></i>`).join('');
@@ -221,8 +226,8 @@ export function topHtml(s: State, narrow: boolean): string {
   const sunHtml = sun ? `<div class="dk-cell"><span class="dk-label">SUN</span><span class="dk-sun" aria-hidden="true">${sun.map((x) => `<i class="${x ? 'is-lit' : ''}"></i>`).join('')}</span><b>${sun[0] ? 'lit' : 'dark'}</b>${change > 0 ? `<span class="dk-label">${sun[0] ? 'dark' : 'lit'} in ${change}</span>` : ''}</div>` : '';
   const late = s.clock <= 3;
   const burn = s.order === 'burn';
-  return `<div class="dk-cell"><b>${esc(s.deck.ship)}</b><span class="dk-label">TURN ${s.turn}</span></div>
-<div class="${cls('dk-cell', late && 'is-late')}"><span class="dk-label">${burn ? 'BURN ENDS IN' : s.order === 'dock' ? 'DOCKED IN' : 'NO RETURN IN'}</span><b>${s.clock} turn${s.clock === 1 ? '' : 's'}</b><span class="dk-ticks" aria-hidden="true">${ticks}</span></div>
+  return `<div class="dk-cell"><b>${esc(s.deck.ship)}</b><span class="dk-label">TURN ${s.turn},</span><span class="dk-whose${theirs ? ' is-theirs' : ''}">${s.phase === 'over' ? 'OVER' : theirs ? 'THEIRS' : 'YOURS'}</span></div>
+<div class="${cls('dk-cell', late && 'is-late')}"><span class="dk-label">${burn ? 'BURN ENDS IN' : s.order === 'dock' ? 'DOCKS WITHIN' : 'NO RETURN IN'}</span><b>${s.clock} turn${s.clock === 1 ? '' : 's'}</b><span class="dk-ticks" aria-hidden="true">${ticks}</span></div>
 <div class="dk-cell"><span class="dk-label">${narrow ? 'APPROACH' : 'CLOSEST APPROACH'}</span><b>${clockText(s.clock * TURN_SECONDS + APPROACH_AFTER)}</b></div>${sunHtml}
 <button type="button" class="dk-cell dk-count" data-manifest data-key="manifest" title="M"><span class="dk-label">MANIFEST ${c.total}</span><span>${c.alive} alive</span><span>${c.dead} dead</span><span>${c.standing} standing</span></button>
 <button type="button" class="dk-cell dk-guest" data-manifest tabindex="-1" title="${esc(countText(c))}">${narrow ? `GUEST ${c.guests}, UNACCOUNTED ${c.unaccounted}, NOT SEEN ${c.roomsUnseen}` : esc(countText(c))}</button>
@@ -232,21 +237,19 @@ export function topHtml(s: State, narrow: boolean): string {
 // ---------------------------------------------------------------- the verbs
 
 export interface VerbState { why: string | null; note: string }
-export function verbsHtml(o: { verb: Verb; verbs: Record<Verb, VerbState>; end: string; asking: boolean; busy: boolean; canEnd: boolean; undo: boolean; ride: boolean; hold: boolean }): string {
+export function verbsHtml(o: { verb: Verb; verbs: Record<Verb, VerbState>; end: string; asking: boolean; theirs: boolean; ready: boolean; busy: boolean; canEnd: boolean; undo: boolean; ride: boolean; helm: boolean; rideIn: number; hold: boolean }): string {
   const names: Record<Verb, string> = { walk: 'WALK', file: 'MOVE FILE', shoot: 'SHOOT', hold: 'HOLD' };
   const buttons = (Object.keys(names) as Verb[]).map((v, i) => {
     if (v === 'hold' && !o.hold) return '';
     const x = o.verbs[v];
     return `<button type="button" class="${cls('dk-verb', o.verb === v && !x.why && 'is-set')}" data-verb="${v}" data-key="verb/${v}" aria-pressed="${o.verb === v}" ${o.busy || x.why ? 'disabled' : ''}><span class="k-key">${i + 1}</span><span><b>${names[v]}</b><em>${esc(x.why ?? x.note)}</em></span></button>`;
   }).join('');
-  return `${buttons}${o.undo ? '<button type="button" class="dk-verb dk-undo" data-undo data-key="undo"><span class="k-key">Z</span><span><b>UNDO</b><em>last walk</em></span></button>' : ''}${o.ride ? '<button type="button" class="dk-verb dk-ride" data-ride data-key="ride"><span class="k-key">R</span><span><b>RIDE IN</b><em>stop here, dock</em></span></button>' : ''}<button type="button" class="${cls('dk-verb', 'dk-end', o.asking && 'is-asking')}" data-end data-key="end" ${o.busy || !o.canEnd ? 'disabled' : ''}><span class="k-key">Space</span><span><b>${o.asking ? 'END IT ANYWAY' : 'END TURN'}</b><em>${esc(o.end)}</em></span></button>`;
+  return `${buttons}${o.undo ? '<button type="button" class="dk-verb dk-undo" data-undo data-key="undo"><span class="k-key">Z</span><span><b>UNDO</b><em>last walk</em></span></button>' : ''}${o.helm ? '<button type="button" class="dk-verb dk-order-now" data-manifest data-key="helm"><span class="k-key">M</span><span><b>HELM</b><em>dock or burn</em></span></button>' : ''}${o.ride ? '<button type="button" class="dk-verb dk-ride" data-ride data-key="ride"><span class="k-key">R</span><span><b>RIDE IN</b><em>stop here, dock</em></span></button>' : o.rideIn > 0 ? `<button type="button" class="dk-verb dk-ride" disabled><span class="k-key">R</span><span><b>RIDE IN IN ${o.rideIn} TURN${o.rideIn === 1 ? '' : 'S'}</b><em>she is lining up</em></span></button>` : ''}<button type="button" class="${cls('dk-verb', 'dk-end', o.asking && 'is-asking', o.ready && 'is-ready')}" data-end data-key="end" ${o.busy || !o.canEnd ? 'disabled' : ''}><span class="k-key">Space</span><span><b>${o.theirs ? 'THEIR TURN' : o.asking ? 'END IT ANYWAY' : 'END TURN'}</b><em>${esc(o.theirs ? 'click to hurry' : o.end)}</em></span></button>`;
 }
 
 // ---------------------------------------------------------------- the helm
 
 export interface HelmLook { s: State; by: Unit | null; why: Record<Order, string | null>; slot: Order | null; held: Order | null; over: boolean }
-
-const list = (items: string[], none: string): string => (items.length ? `<ul>${items.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>` : `<p>${none}</p>`);
 
 export function helmHtml(h: HelmLook): string {
   const { s } = h;
@@ -265,27 +268,36 @@ export function helmHtml(h: HelmLook): string {
     const dock = o === 'dock';
     const chosen = (h.slot ?? h.held) === o;
     const why = h.why[o];
-    const doubt = c.unaccounted ? ` ${c.unaccounted} unaccounted for may be standing.` : '';
+    const ours = s.units.filter((u) => statusOf(u) === 'ALIVE' || (isVisible(u) && u.alive !== null));
+    const rows = ours.map((u) => {
+      const n = dock ? 0 : turnsAft(s, { ...u, at: placeOf(u) });
+      const late = !dock && (n === null || n > s.rules.burnTurns);
+      return `<tr class="${late ? 'dk-harm' : ''}"><td>${esc(u.name)}</td><td>${dock ? 'comes home' : aftText(n)}</td></tr>`;
+    }).join('');
+    const guests = r.guests.length;
+    const may = c.unaccounted ? `${c.unaccounted} unaccounted for.` : '';
+    const kept = r.caged ? ` ${r.caged} in the cage.` : '';
     return `<div class="${cls('dk-order', chosen && 'is-chosen', h.slot && h.slot !== o && 'is-other')}">
-<button type="button" class="${cls('k-row', h.slot === o && 'is-out', h.held === o && 'is-held')}" data-order="${o}" data-key="order/${o}" ${why || h.slot ? 'disabled' : ''}>${glyph(o)}<span class="k-row-name">${o}</span><span class="k-row-end">${h.slot === o ? 'in the slot' : 'order'}</span></button>
-<p class="k-say">${dock ? 'She docks at Threshold. Everything aboard comes home.' : `${s.rules.burnTurns} turns to reach the airlock, aft and down. Only what is in it comes home.`}</p>
-<h3>${dock ? 'COMES HOME' : 'IN THE AIRLOCK NOW'}</h3>${list(r.home, 'Nobody.')}
-<dl><dt>files</dt><dd>${esc(r.files)}</dd><dt>in the cage</dt><dd>${r.caged} guest</dd></dl>
-${dock ? '' : `<h3>NOT THERE YET</h3>${list(r.left, 'Nobody.')}<dl><dt>files left</dt><dd>${esc(r.filesLeft)}</dd></dl>`}
-<h3 class="${r.guests.length || c.unaccounted ? 'dk-harm' : ''}">${dock ? 'WALKS ONTO THE STATION' : 'STANDING IN THE AIRLOCK'}</h3>${list(r.guests, 'None known.')}<p>${doubt}</p></div>`;
+<button type="button" class="${cls('k-row', h.slot === o && 'is-out', h.held === o && 'is-held')}" data-order="${o}" data-key="order/${o}" ${why || h.slot ? 'disabled' : ''}>${glyph(o)}<span class="k-row-name">${o.toUpperCase()}</span><span class="k-row-end">${h.slot === o ? 'in the slot' : why ? '' : 'drag to the helm'}</span></button>
+<p class="k-say">${dock ? 'She docks at Threshold. Everything aboard comes home.' : `She falls. ${s.rules.burnTurns} turns to reach the airlock. Only what is in it comes home.`}</p>
+<div class="dk-fate"><div><b>${dock ? r.home.length : `${r.home.length}<i>/${ours.length}</i>`}</b><span>${dock ? (r.home.length === 1 ? 'comes home' : 'come home') : 'in the airlock now'}</span></div>
+<div class="${guests ? 'dk-harm' : ''}"><b>${guests}${c.unaccounted ? '<i>+?</i>' : ''}</b><span>${guests === 1 ? 'guest' : 'guests'} ${dock ? 'on the station' : 'in the airlock'}</span></div></div>
+<h3>${dock ? 'ALIVE' : 'WALK TO THE AIRLOCK'}</h3><table><tbody>${rows}</tbody></table>
+<h3 class="${guests || c.unaccounted ? 'dk-harm' : ''}">${dock ? 'WALKS ONTO THE STATION' : 'STANDING IN THE AIRLOCK'}</h3><p>${esc([guests ? `${r.guests.map((g) => (g.includes(',') ? short(g) : `guest in ${g}`)).join(', ')}.` : 'None known.', may].filter(Boolean).join(' '))}</p>
+<h3>${dock ? 'FILES' : 'FILES IN THE AIRLOCK'}</h3><p>${esc(r.files)}.${kept}</p>${dock ? '' : `<p class="k-dim">Left behind: ${esc(r.filesLeft)}.</p>`}</div>`;
   };
   const barred = h.why.dock ?? h.why.burn;
   const slot = h.slot
     ? `<div class="k-row is-in">${glyph(h.slot)}<span class="k-row-name">${h.slot}</span><span class="k-row-end">not sent yet</span></div>`
     : s.order ? `<div class="k-row">${glyph(s.order)}<span class="k-row-name">${s.order}</span><span class="k-row-end">sent</span></div>`
-      : '<div class="k-row is-free"><span>free</span></div>';
+      : '<div class="k-row is-free"><span>empty</span></div>';
   return `<header class="dk-helm-head"><b>${esc(s.deck.ship)}</b><span>MANIFEST AND HELM</span><button type="button" data-close data-key="close"><span class="k-key">Esc</span> close</button></header>
 <div class="dk-helm-body"><div class="dk-manifest"><table><caption>MANIFEST, ${c.total}</caption><tbody>${people.map(line).join('')}</tbody></table>
 <table><caption>OURS</caption><tbody>${team.map(line).join('')}</tbody></table>
 <p class="dk-counts">${c.alive} alive. ${c.dead} dead. ${c.standing} standing. ${c.unaccounted} unaccounted for.</p><p class="dk-counts">${esc(countText(c))}</p></div>
-<div class="dk-helm-right"><button type="button" class="${cls('dk-slot', h.held && 'is-legal', h.over && 'is-over')}" data-slot data-key="slot" ${h.slot || s.order || barred ? 'tabindex="-1"' : ''}><span class="dk-label">HELM, 1 SLOT</span>${slot}</button>
+<div class="${cls('dk-helm-right', h.slot && 'is-loaded')}"><button type="button" class="${cls('dk-slot', h.held && 'is-legal', h.over && 'is-over')}" data-slot data-key="slot" ${h.slot || s.order || barred ? 'tabindex="-1"' : ''}><span class="dk-label">HELM, 1 SLOT</span>${slot}</button>
 <div class="dk-orders">${card('dock')}${card('burn')}</div>
 <footer>${h.slot && h.by
-    ? `<p class="k-say">${esc(short(h.by.name))} gives the order. 1 action. It cannot be changed.</p><button type="button" class="k-btn" data-take data-key="take">TAKE IT OUT</button><button type="button" class="k-btn is-set" data-confirm data-key="confirm">CONFIRM ${h.slot.toUpperCase()}</button>`
-    : `<p class="k-say k-dim">${esc(s.order ? `The order is given: ${s.order}.` : barred ? `No order from here. ${barred}` : 'Drag one order into the helm.')}</p>`}</footer></div></div>`;
+    ? `<p class="k-say">${esc(short(h.by.name))} gives the order. It cannot be taken back.</p><button type="button" class="k-btn" data-take data-key="take">TAKE IT OUT</button><button type="button" class="k-btn is-set" data-confirm data-key="confirm">CONFIRM ${h.slot.toUpperCase()}</button>`
+    : `<p class="k-say k-dim">${esc(s.order ? `The order is given: ${s.order}.` : barred ? `No order from here. ${barred.replace(/\.?$/, '.')}` : 'Drag one order into the helm.')}</p>`}</footer></div></div>`;
 }

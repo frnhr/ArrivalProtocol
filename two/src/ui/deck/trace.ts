@@ -66,7 +66,7 @@ export class SoundTrace {
     const g = this.ctx;
     g.setTransform(k, 0, 0, k, 0, 0);
     g.clearRect(0, 0, w, h);
-    g.font = '400 11px "JetBrains Mono", monospace';
+    g.font = '400 12px "IBM Plex Mono", monospace';
     g.textBaseline = 'alphabetic';
     const parts: { rooms: string[]; kind: 'air' | 'dry' | 'unseen'; filling: number }[] = [
       ...this.spaces.map((p) => ({ rooms: p.rooms, kind: p.air ? 'air' as const : 'dry' as const, filling: p.filling })),
@@ -105,7 +105,7 @@ export class SoundTrace {
         g.stroke();
         p.rooms.forEach((r, n) => {
           const label = this.label(r);
-          g.fillStyle = label ? '#D8DAD3' : '#7C827B';
+          g.fillStyle = label ? '#D8DAD3' : '#8E948C';
           const tail = label ? `: ${label}` : '';
           g.fillText(fit(this.names.get(r) ?? r, cell - 8 - g.measureText(tail).width) + tail, x + cell * n, 11);
           g.fillStyle = 'rgba(216,218,211,.4)';
@@ -113,9 +113,9 @@ export class SoundTrace {
         });
       } else {
         const names = p.rooms.map((r) => this.names.get(r) ?? r).join(', ');
-        g.fillStyle = '#7C827B';
+        g.fillStyle = '#8E948C';
         g.fillText(fit(names, pw), x, 11);
-        g.fillStyle = p.kind === 'dry' ? '#D8DAD3' : '#7C827B';
+        g.fillStyle = p.kind === 'dry' ? '#D8DAD3' : '#8E948C';
         g.fillText(p.kind === 'dry' ? (p.filling ? `FILLING, ${p.filling}` : 'NO AIR') : 'NOT SEEN', x, line + 4);
       }
       x += pw + gap;

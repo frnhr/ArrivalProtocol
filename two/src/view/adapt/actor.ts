@@ -11,6 +11,10 @@ export interface ActorView {
   /** Plays a clip once, stretched to `secs` when given, then returns to the pose. */
   act(a: Act, secs?: number): void;
   look(at: THREE.Vector3 | null): void;
+  /** Turns the helmet on its ring, radians, on top of the clip. */
+  twist?(yaw: number): void;
+  /** How fast the walk is played; 0 = as usual. */
+  gait?(k: number): void;
   lamp(on: boolean): void;
   /** Where the lamp sits and points. */
   beam(pos: THREE.Vector3, dir: THREE.Vector3): void;

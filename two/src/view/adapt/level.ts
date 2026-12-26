@@ -18,7 +18,6 @@ export interface LevelView {
   /** `eye`: the camera is among the walls, nothing may be cut away. */
   view(cam: THREE.Camera, quarter: number, eye: boolean): void;
   update(dt: number): void;
-  readonly cookie?: THREE.Texture | null;
   readonly haze?: HazeSource;
   /** Tells the haze where the lamps are. */
   beams?(l: LampPose[]): void;

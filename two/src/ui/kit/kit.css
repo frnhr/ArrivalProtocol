@@ -16,7 +16,7 @@
 .k-say { font-family: var(--sans); font-size: var(--t-l); letter-spacing: 0; }
 .k-key {
   display: inline-block; min-width: 17px; height: 17px; padding: 0 4px; border: 1px solid var(--rule-2);
-  font-size: 10.5px; line-height: 15px; text-align: center; color: var(--ink-2);
+  font-size: 12px; line-height: 15px; text-align: center; color: var(--ink-2);
 }
 .k .k-btn { border: 1px solid var(--rule-2); padding: 6px 10px; }
 .k .k-btn:hover:not(:disabled) { background: var(--lift); border-color: var(--ink); }
@@ -29,7 +29,7 @@
 .k-folder-head { display: flex; align-items: baseline; gap: 8px; padding: 6px 8px 5px; border-bottom: 1px solid var(--rule); }
 .k-folder-name { font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .k-folder-kind { margin-left: auto; color: var(--dim); font-size: var(--t-s); white-space: nowrap; }
-.k-folder-line { padding: 3px 8px; font: 400 12px/1.35 var(--sans); color: var(--ink-2); border-top: 1px solid var(--rule); }
+.k-folder-line { padding: 3px 8px; font: 400 13px/1.35 var(--sans); color: var(--ink-2); border-top: 1px solid var(--rule); }
 .k-folder-line.is-harm { color: var(--red-ink); }
 .k-folder-line.is-change { color: var(--amber); }
 
@@ -63,6 +63,6 @@
 .k-folder.is-barred { border-style: dashed; }
 .k-folder.is-barred > :not(.k-folder-bar) { opacity: .42; }
 .k-folder-bar {
-  position: absolute; left: 0; right: 0; top: 29px; height: 23px; padding: 0 8px; font: 400 12px/22px var(--sans); color: var(--ink);
+  position: absolute; left: 0; right: 0; top: 29px; height: 23px; padding: 0 8px; font: 400 13px/22px var(--sans); color: var(--ink);
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis; background: var(--pane-2); border-bottom: 1px dashed var(--rule-2);
 }

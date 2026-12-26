@@ -10,8 +10,9 @@ const LOOPS: Record<Pose, { ours: string[]; dead: string[]; rate?: number }> = {
   walk: { ours: ['walk'], dead: ['dead_walk', 'puppet_walk', 'walk'] },
   aim: { ours: ['aim'], dead: ['aim'] },
   sit_dead: { ours: ['sit_dead', 'dead_drift'], dead: ['sit_dead', 'dead_drift'] },
-  dead_float: { ours: ['fall', 'dead_drift'], dead: ['fall', 'dead_drift'] },
-  down: { ours: ['fall', 'dead_drift'], dead: ['fall', 'dead_drift'] },
+  // Slack on its magnets: the pose a fall ends in and the one a body is pulled up from.
+  dead_float: { ours: ['fall_drift', 'fall', 'dead_drift'], dead: ['fall_drift', 'fall', 'dead_drift'] },
+  down: { ours: ['fall_drift', 'fall', 'dead_drift'], dead: ['fall_drift', 'fall', 'dead_drift'] },
   seated: { ours: ['sit_chair', 'sit_dead', 'dead_idle', 'puppet_idle'], dead: ['sit_chair', 'sit_dead', 'dead_idle', 'puppet_idle'] },
   helm: { ours: ['use_panel'], dead: ['use_panel'] },
 };
@@ -19,7 +20,7 @@ const ONCE: Record<Act, { ours: string[]; dead: string[] }> = {
   turn_head: { ours: ['turn_head'], dead: ['turn_head'] },
   fire: { ours: ['fire'], dead: ['fire'] },
   take: { ours: ['take', 'use_panel'], dead: ['take', 'puppet_attack'] },
-  taken: { ours: ['taken_from', 'hit'], dead: ['taken_from', 'puppet_hit'] },
+  taken: { ours: ['taken_from', 'hit'], dead: ['dead_taken', 'taken_from', 'puppet_hit'] },
   use: { ours: ['use_panel'], dead: ['use_panel'] },
   fall: { ours: ['fall', 'dead_drift'], dead: ['fall', 'dead_drift'] },
   stand_up: { ours: ['stand_up', 'dead_idle'], dead: ['stand_up', 'puppet_idle'] },
@@ -45,11 +46,13 @@ export async function realKit(): Promise<ActorKit> {
       const a = kit.spawn({ ...(own ? looks[look] : PLAIN[look]), seed, name: name.split(',')[0] ?? '', ...(look === 'team' ? { ident: BANDS[seed % BANDS.length]! } : {}) });
       const choose = (l: { ours: string[]; dead: string[] }): string => (team ? l.ours : l.dead).find(has) ?? (team ? 'idle' : 'idle');
       const q = new THREE.Quaternion(), hand = a.bones['handR'] ?? a.bones['weapon'] ?? a.object, chest = a.bones['chest'] ?? a.object, head = a.bones['head'] ?? a.object, lens = a.bones['lamp'] ?? head;
+      const neck = a.bones['head'], waist = a.bones['chest'], nq = new THREE.Quaternion(), wq = new THREE.Quaternion(), tq = new THREE.Quaternion(), Y = new THREE.Vector3(0, 1, 0);
+      let twist = 0, bent = false, gait = 0;
       let pose: Pose = 'idle', living = true, left = 0, first = true;
       const settle = (fade: number): void => {
         const l = LOOPS[pose], n = (living && team ? l.ours : l.dead).find(has) ?? choose(l);
         if (n === 'fall') { if (a.clip !== n) a.play(n, { fade, loop: false, offset: 0.999 }); return; }
-        a.play(n, { fade: first ? 0 : fade, offset: first ? (seed * 0.37) % 1 : 0, speed: pose === 'walk' ? (team ? 2 : 1.9) : n === 'dead_drift' ? 0.35 : 1 });
+        a.play(n, { fade: first ? 0 : fade, offset: first ? (seed * 0.37) % 1 : 0, speed: pose === 'walk' ? (gait || (team ? 2 : 1.9)) : n === 'dead_drift' ? 0.35 : 1 });
         first = false;
       };
       // Until a clip lays the body down, the limp drifting pose is laid on its pack.
@@ -69,6 +72,8 @@ export async function realKit(): Promise<ActorKit> {
           a.play(n, { fade: Math.min(0.2, secs * 0.25), loop: false, speed: n === 'use_panel' ? 1.4 : len / secs });
         },
         look(p) { a.lookAt(p); },
+        twist(y) { twist = y; },
+        gait(k) { gait = k; if (pose === 'walk' && left <= 0) settle(0.1); },
         lamp(on) { a.setLamp(on); if (a.lamp) { a.lamp.visible = false; } },
         beam(p, d) { lens.getWorldQuaternion(q); lens.localToWorld(p.set(0, 0, 0.06)); d.set(0, -0.2, 1).normalize().applyQuaternion(q); },
         eyes(p, d) { head.getWorldQuaternion(q); head.localToWorld(p.set(0, 0.12, 0.14)); d.set(0, -0.1, 1).normalize().applyQuaternion(q); },
@@ -82,7 +87,14 @@ export async function realKit(): Promise<ActorKit> {
           const e = tip * tip * (3 - 2 * tip);
           a.object.rotation.set(-1.43 * e, 0, (seed % 5 - 2) * 0.07 * e);
           a.object.position.set(0, 0.6 * e, 1.05 * e);
+          // The clips own the bones: what was turned by hand goes back before they move on.
+          if (bent && neck && waist) { neck.quaternion.copy(nq); waist.quaternion.copy(wq); bent = false; }
           a.update(dt, cam);
+          if (twist && neck && waist) {
+            nq.copy(neck.quaternion); wq.copy(waist.quaternion); bent = true;
+            const w = Math.sign(twist) * Math.max(0, Math.abs(twist) - 0.7) * 0.35;
+            waist.quaternion.premultiply(tq.setFromAxisAngle(Y, w)); neck.quaternion.premultiply(tq.setFromAxisAngle(Y, twist - w));
+          }
         },
         dispose() { a.dispose(); },
       };
