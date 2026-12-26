@@ -78,7 +78,19 @@ void main() {
     float coast = smoothstep(0.14, 0.0, abs(up));
     lights = towns(n * uFreq * 0.5, clamp(coast * 0.42 + land * 0.14 + 0.03, 0.0, 0.6));
   #else
-    lights = towns(n * uFreq * 0.5, clamp(land * 0.5, 0.0, 0.6));
+    // The people you brought home settle like people do: round town squares, along the shore, and along the roads between.
+    // Only how many live where: lamps are smaller than this texture's pixels, so the planet's own shader lights them.
+    vec3 q = n * uFreq * 5.2 + 31.0, block = floor(q);
+    float crowd = 0.0;
+    for (int x = -1; x <= 1; x++) for (int y = -1; y <= 1; y++) for (int z = -1; z <= 1; z++) {
+      vec3 cell = block + vec3(x, y, z), at = hash33(cell);
+      float size = fract(at.x * 7.0 + at.y * 13.0); size = 0.10 + 0.34 * size * size;
+      float d = length(q + 0.35 * warp - cell - at) / size;
+      crowd += (0.45 + size) * exp(-d * 1.6) * step(0.2, at.z);
+    }
+    float plain = land * smoothstep(0.44, 0.22, up), shore = smoothstep(0.05, 0.0, up);
+    float road = smoothstep(0.035, 0.0, abs(noise(n * uFreq * 3.1 + warp * 0.6 + 5.0)));
+    lights = plain * clamp(crowd * (0.75 + 0.9 * fbm(n * uFreq * 22.0, 3)) + shore * 0.16 + road * 0.22 + 0.012, 0.0, 1.0);
   #endif
 
   vec3 c = n;
@@ -166,29 +178,78 @@ void main() {
 
 const SEEDS = [new THREE.Vector3(3.7, 1.3, 8.2), new THREE.Vector3(12.4, 5.1, 2.8), new THREE.Vector3(0.6, 0, 4.4), new THREE.Vector3(21.3, 6.6, 13.4)];
 
-export interface Surface { target: THREE.WebGLRenderTarget; span: number }
+/** One region's skin. `span` is how many radians of longitude and latitude the square texture covers. */
+export interface Surface { readonly region: number; readonly span: number; readonly freq: number; readonly size: number; readonly target: THREE.WebGLRenderTarget; rows: number }
 
-/** Paint a region's skin. `span` is how many radians of longitude and latitude the square texture covers. */
-export function paintSurface(renderer: THREE.WebGLRenderer, region: number, span: number, freq: number, size: number): Surface {
-  const target = new THREE.WebGLRenderTarget(size, size, {
-    count: 2, depthBuffer: false, generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter, magFilter: THREE.LinearFilter,
-    wrapS: THREE.MirroredRepeatWrapping, wrapT: THREE.MirroredRepeatWrapping, anisotropy: 4,
-  });
-  const material = new THREE.ShaderMaterial({
-    glslVersion: THREE.GLSL3, vertexShader: FULLSCREEN_VERTEX, fragmentShader: PAINT, defines: { REGION: region },
-    uniforms: { uSpan: { value: span }, uFreq: { value: freq }, uSeed: { value: SEEDS[region] } }, depthTest: false, depthWrite: false,
-  });
-  const triangle = fullscreenTriangle();
-  const mesh = new THREE.Mesh(triangle, material);
-  mesh.frustumCulled = false;
-  const scene = new THREE.Scene().add(mesh);
-  const before = renderer.getRenderTarget();
-  renderer.setRenderTarget(target);
-  renderer.render(scene, new THREE.Camera());
-  renderer.setRenderTarget(before);
-  material.dispose();
-  triangle.dispose();
-  return { target, span };
+/**
+ * Paints skins, all at once or a few rows a frame. A whole one costs a weak chip a quarter of a second, so the next one
+ * is painted while a menu is up or the player is thinking, and a battle opens without a hitch.
+ */
+export class SurfacePainter {
+  private readonly triangle = fullscreenTriangle();
+  private readonly scene = new THREE.Scene();
+  private readonly eye = new THREE.Camera();
+  private readonly mesh = new THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>(this.triangle);
+  private readonly materials = new Map<number, THREE.ShaderMaterial>();
+  private readonly linked = new Set<number>();          // regions whose shader is ready, so that painting does not wait for it
+
+  constructor(private readonly renderer: THREE.WebGLRenderer) {
+    this.mesh.frustumCulled = false;
+    this.scene.add(this.mesh);
+  }
+
+  /** An empty skin, and its shader on its way. */
+  begin(region: number, span: number, freq: number, size: number): Surface {
+    const target = new THREE.WebGLRenderTarget(size, size, {
+      count: 2, depthBuffer: false, generateMipmaps: false, minFilter: THREE.LinearMipmapLinearFilter, magFilter: THREE.LinearFilter,
+      wrapS: THREE.MirroredRepeatWrapping, wrapT: THREE.MirroredRepeatWrapping, anisotropy: 4,
+    });
+    target.scissorTest = true;
+    if (!this.linked.has(region)) {
+      this.mesh.material = this.material(region);
+      const before = this.renderer.getRenderTarget();
+      this.renderer.setRenderTarget(target);
+      void this.renderer.compileAsync(this.scene, this.eye).then(() => this.linked.add(region));
+      this.renderer.setRenderTarget(before);
+    }
+    return { region, span, freq, size, target, rows: 0 };
+  }
+
+  ready(s: Surface): boolean { return this.linked.has(s.region); }
+
+  /** Paint the next rows. True when the skin is complete. */
+  paint(s: Surface, rows: number): boolean {
+    if (s.rows >= s.size) return true;
+    const { renderer } = this, material = this.mesh.material = this.material(s.region), u = material.uniforms;
+    u['uSpan']!.value = s.span; u['uFreq']!.value = s.freq;
+    s.target.scissor.set(0, s.rows, s.size, rows);
+    s.rows += rows;
+    const done = s.rows >= s.size;
+    // The smaller copies are made once, when there is a whole picture to shrink.
+    for (const t of s.target.textures) t.generateMipmaps = done;
+    const before = renderer.getRenderTarget();
+    renderer.setRenderTarget(s.target);
+    renderer.render(this.scene, this.eye);
+    renderer.setRenderTarget(before);
+    return done;
+  }
+
+  private material(region: number): THREE.ShaderMaterial {
+    let m = this.materials.get(region);
+    if (!m) {
+      m = new THREE.ShaderMaterial({
+        glslVersion: THREE.GLSL3, vertexShader: FULLSCREEN_VERTEX, fragmentShader: PAINT, defines: { REGION: region },
+        uniforms: { uSpan: { value: 1 }, uFreq: { value: 1 }, uSeed: { value: SEEDS[region] } }, depthTest: false, depthWrite: false,
+      });
+      this.materials.set(region, m);
+    }
+    return m;
+  }
+
+  dispose(): void {
+    for (const m of this.materials.values()) m.dispose();
+    this.triangle.dispose();
+  }
 }
 
 export function fullscreenTriangle(): THREE.BufferGeometry {

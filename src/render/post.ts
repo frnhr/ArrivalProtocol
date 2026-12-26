@@ -88,8 +88,10 @@ void main() {
   } else col = texture(uMap, uv).rgb;
   col += texture(uGlow, uv).rgb * uBloom;
 
+  // A dimmed picture (behind a screen) loses its light but not its lamps: suns, beams and blasts still burn out to white.
+  float hot = smoothstep(1.8, 5.0, max(col.r, max(col.g, col.b)));
   // Time stopped: the scene goes a little cool and quiet, but stays bright: this is where the player thinks. Time running: full colour, with a kick as it slams open.
-  col *= uExposure * mix(0.95, 1.0, uFlow) * (1.0 + uPunch * 0.10);
+  col *= mix(uExposure, 1.0, hot) * mix(0.95, 1.0, uFlow) * (1.0 + uPunch * 0.10);
   float grey = dot(col, vec3(0.25, 0.62, 0.13));
   col = mix(vec3(grey), col, mix(0.87, 1.06, uFlow) + uPunch * 0.22);
   col *= mix(vec3(0.93, 0.995, 1.08), vec3(1.02, 1.0, 0.985), uFlow);
@@ -113,8 +115,6 @@ void main() {
   col += (hash(gl_FragCoord.xy + fract(uTime) * 61.0) - 0.5) / 255.0 * 1.5;     // no banding in the big soft gradients
   outColor = vec4(col, 1.0);
 }`;
-
-const LEVELS = 6;
 
 export class Post {
   bloom = 0.55;
@@ -155,17 +155,25 @@ export class Post {
     this.scene.add(this.mesh);
   }
 
-  /** Drawing-buffer size in real pixels. */
-  resize(width: number, height: number, samples: number): void {
+  /** Drawing-buffer size in real pixels. Fewer `levels` of bloom: a smaller glow, and fewer passes. */
+  resize(width: number, height: number, samples: number, levels = 6): void {
     this.freeTargets();
     const type = THREE.HalfFloatType;
-    this.target = new THREE.WebGLRenderTarget(width, height, { type, samples });
+    this.target = new THREE.WebGLRenderTarget(width, height, { type, samples, resolveDepthBuffer: false });
     let w = width, h = height;
-    for (let i = 0; i < LEVELS; i++) {
+    for (let i = 0; i < levels; i++) {
       w = Math.max(2, w >> 1); h = Math.max(2, h >> 1);
       this.downs.push(new THREE.WebGLRenderTarget(w, h, { type, depthBuffer: false }));
-      if (i < LEVELS - 1) this.ups.push(new THREE.WebGLRenderTarget(w, h, { type, depthBuffer: false }));
+      if (i < levels - 1) this.ups.push(new THREE.WebGLRenderTarget(w, h, { type, depthBuffer: false }));
     }
+  }
+
+  /** Get every shader of `scene` and `more` ready for this target without drawing, in the background where the browser can. */
+  compile(scene: THREE.Scene, camera: THREE.Camera, more: THREE.Object3D): void {
+    this.renderer.setRenderTarget(this.target);
+    void this.renderer.compileAsync(scene, camera);
+    void this.renderer.compileAsync(more, camera, scene);
+    this.renderer.setRenderTarget(null);
   }
 
   render(scene: THREE.Scene, camera: THREE.Camera, time: number): void {
@@ -182,7 +190,7 @@ export class Post {
       this.pass(down.material, to);
       from = to;
     });
-    for (let i = LEVELS - 2; i >= 0; i--) {
+    for (let i = this.ups.length - 1; i >= 0; i--) {
       const to = this.ups[i]!;
       up.u.uMap.value = from.texture;
       up.u.uAdd.value = this.downs[i]!.texture;
