@@ -1,4 +1,4 @@
-import { hall, toBuffer } from './dsp';
+import { hall } from './dsp';
 
 // The desk: every sound enters a strip, strips feed one of three groups, and the groups meet a compressor, a limiter and a
 // soft clipper that cannot be passed.
@@ -26,6 +26,37 @@ export class Knob {
 export interface StripOptions { level: number; send?: number; echo?: number; ducked?: boolean }
 export interface Strip { input: AudioNode }
 
+/**
+ * A volume slider. All the way down it also pulls its plugs, a moment after the fade: what nobody can hear is then not
+ * computed either, oscillators included.
+ */
+class Fader {
+  private readonly knobs: Knob[];
+  private plugged = true;
+  private cutAt = Infinity;
+  constructor(private readonly wires: readonly (readonly [GainNode, AudioNode])[]) {
+    this.knobs = wires.map(([gain]) => new Knob(gain.gain, 1));
+  }
+  /** Someone can hear this. */
+  get up(): boolean { return this.cutAt === Infinity; }
+  get unplugged(): boolean { return !this.plugged; }
+
+  set(value: number, at: number): void {
+    if (value > 0 && !this.plugged) {
+      for (const [gain, to] of this.wires) gain.connect(to);
+      this.plugged = true;
+    }
+    for (const k of this.knobs) k.to(value, at, FADE);
+    this.cutAt = value > 0 ? Infinity : Math.min(this.cutAt, at + FADE * 10);
+  }
+  sweep(now: number): void {
+    if (!this.plugged || now < this.cutAt) return;
+    for (const [gain, to] of this.wires) gain.disconnect(to);
+    this.plugged = false;
+  }
+}
+const FADE = 0.02;                 // seconds: quick to the hand, too slow to click
+
 const OPEN_HZ = 19000, WATER_HZ = 330;
 /** The band plays under the effects: a hit must land on top of the busiest bar. */
 const MUSIC_TRIM = 0.33, FX_TRIM = 0.64;
@@ -49,11 +80,9 @@ export class Mixer {
   private readonly bigDuck: GainNode;
   private readonly bigDuckWet: GainNode;
   private readonly balance: Knob[] = [];
-  private readonly musicVolume: Knob;
-  private readonly wetVolume: Knob;
-  private readonly fxVolume: Knob;
-  private readonly fxVolumeWet: Knob;
-  private readonly clearVolume: Knob;
+  private readonly music: Fader;
+  private readonly effects: Fader;
+  private readonly openHz: number;
   private readonly echoTime: DelayNode[] = [];
 
   constructor(readonly ctx: BaseAudioContext) {
@@ -62,9 +91,10 @@ export class Mixer {
       if (to) g.connect(to);
       return g;
     };
+    this.openHz = Math.min(OPEN_HZ, ctx.sampleRate * 0.45);   // a phone headset may run at 16 kHz
     const lowpass = (q: number, list: Knob[], to: AudioNode): BiquadFilterNode => {
       const f = new BiquadFilterNode(ctx, { type: 'lowpass', Q: q });
-      list.push(new Knob(f.frequency, OPEN_HZ));
+      list.push(new Knob(f.frequency, this.openHz));
       f.connect(to);
       return f;
     };
@@ -85,7 +115,7 @@ export class Mixer {
     pre.connect(glue);
 
     // ---- shared space
-    const reverb = new ConvolverNode(ctx, { disableNormalization: true, buffer: toBuffer(hall(2.6)) });
+    const reverb = new ConvolverNode(ctx, { disableNormalization: true, buffer: hall(2.6, ctx.sampleRate) });
     reverb.connect(gain(0.55, pre));
     this.echoIn = gain(1);
     const tone = new BiquadFilterNode(ctx, { type: 'bandpass', frequency: 1400, Q: 0.4 });
@@ -100,8 +130,7 @@ export class Mixer {
 
     // ---- music
     const musicVolume = gain(1, pre), musicVolumeWet = gain(1, reverb);
-    this.musicVolume = new Knob(musicVolume.gain, 1);
-    this.wetVolume = new Knob(musicVolumeWet.gain, 1);
+    this.music = new Fader([[musicVolume, pre], [musicVolumeWet, reverb]]);
     this.bigDuck = gain(MUSIC_TRIM, musicVolume);
     const depth = gain(1, this.bigDuck);
     this.depth = new Knob(depth.gain, 1);
@@ -122,14 +151,12 @@ export class Mixer {
 
     // ---- effects
     const fxVolume = gain(1, pre), fxVolumeWet = gain(1, reverb);
-    this.fxVolume = new Knob(fxVolume.gain, 1);
-    this.fxVolumeWet = new Knob(fxVolumeWet.gain, 1);
     this.fxIn = gain(FX_TRIM, lowpass(0.7, this.fxWater, fxVolume));
     this.fxWet = gain(FX_TRIM, lowpass(0.7, this.fxWater, fxVolumeWet));
     const clearVolume = gain(1, pre);
-    this.clearVolume = new Knob(clearVolume.gain, 1);
     this.clearIn = gain(FX_TRIM, clearVolume);
     this.clearWet = gain(FX_TRIM, fxVolumeWet);
+    this.effects = new Fader([[fxVolume, pre], [fxVolumeWet, reverb], [clearVolume, pre]]);
   }
 
   strip(group: 'music' | 'fx' | 'clear', o: StripOptions): Strip {
@@ -145,9 +172,9 @@ export class Mixer {
   /** Time starts (`open`) or stops. Opening is a slam, closing a quick sink. */
   setOpen(open: boolean, at: number): void {
     const tau = open ? 0.022 : 0.075;
-    for (const k of this.water) k.to(open ? OPEN_HZ : WATER_HZ, at, tau);
+    for (const k of this.water) k.to(open ? this.openHz : WATER_HZ, at, tau);
     // The effects get a moment longer: the part that lands as time stops must still be heard whole.
-    for (const k of this.fxWater) k.to(open ? OPEN_HZ : 620, open ? at : at + 0.12, open ? 0.02 : 0.16);
+    for (const k of this.fxWater) k.to(open ? this.openHz : 620, open ? at : at + 0.12, open ? 0.02 : 0.16);
     this.resonance.to(open ? 0.7 : 2.4, at, open ? 0.12 : 0.05);
     this.depth.to(open ? 1 : 0.62, at, open ? 0.015 : 0.12);
     this.tail.to(open ? 1 : 2.6, at, 0.1);
@@ -169,6 +196,14 @@ export class Mixer {
     }
   }
 
+  /** The music comes back at once: the hit that emptied the room never happened. */
+  unduck(at: number): void {
+    for (const g of [this.bigDuck.gain, this.bigDuckWet.gain]) {
+      g.cancelScheduledValues(at);
+      g.setTargetAtTime(MUSIC_TRIM, at, 0.1);
+    }
+  }
+
   /** How loud the band as a whole plays in this scene. */
   setBalance(level: number, at: number): void {
     for (const k of this.balance) k.to(level, at, 0.1);
@@ -181,12 +216,15 @@ export class Mixer {
   /** 0..1 sliders, bent so that half the slider sounds like half. */
   setVolume(music: number, effects: number, at: number): void {
     const bend = (v: number): number => Math.min(1, Math.max(0, v)) ** 1.6;
-    this.musicVolume.to(bend(music), at, 0.02);
-    this.wetVolume.to(bend(music), at, 0.02);
-    this.fxVolume.to(bend(effects), at, 0.02);
-    this.fxVolumeWet.to(bend(effects), at, 0.02);
-    this.clearVolume.to(bend(effects), at, 0.02);
+    this.music.set(bend(music), at);
+    this.effects.set(bend(effects), at);
   }
+  get musicUp(): boolean { return this.music.up; }
+  get effectsUp(): boolean { return this.effects.up; }
+  /** Every fade is over and nothing is wired to the way out. */
+  get silent(): boolean { return this.music.unplugged && this.effects.unplugged; }
+  /** Pull the plugs of what has faded out. */
+  sweep(now: number): void { this.music.sweep(now); this.effects.sweep(now); }
 }
 
 /** Straight up to two thirds, then bending into the ceiling. Input is half scale, hence the doubling. */

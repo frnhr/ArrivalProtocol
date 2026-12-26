@@ -97,6 +97,11 @@ const RECIPES = {
   /** Programs have no weight: a plug, not a bolt. */
   plug: () => { const t = mono(0.2, () => { const p = new Phase(); return (s) => p.square(s < 0.035 ? 880 : 1320) * (s < 0.035 ? 0.4 : 0.4 * fall(s - 0.035, 0.04)); }); strike(t[0]!, 0, metal(300, 0.05, 1), 0.7); return finish(t, 0.6); },
 
+  /** A magnet catching something small and bright (A6). */
+  clink: () => { const t = take(0.6, 2, () => () => 0); t.forEach((d, c) => { strike(d, 0, metal(1760 * (1 + c * 0.003), 0.12, 1.2), 0.6); strike(d, 0.052 + c * 0.003, metal(2349, 0.08, 1.2), 0.3); strike(d, 0, metal(392, 0.03, 1), 0.35); }); return finish(t, 0.7); },
+  /** One tooth of a clockwork fuse: dry wood, a spark on top (A5). */
+  tick: () => { const t = mono(0.12, () => { const n = noiseSource(341), f = new Svf(); return (s) => f.run(n(), 5200, 1).bp * fall(s, 0.004) * 0.8; }); strike(t[0]!, 0, [{ hz: 880, amp: 1, tau: 0.016 }, { hz: 2290, amp: 0.6, tau: 0.009 }, { hz: 4710, amp: 0.3, tau: 0.005 }], 1); return finish(t, 0.7); },
+
   // ------------------------------------------------ weapons
   shot: () => finish(take(0.5, 2, (c) => {
     const zap = new Phase(), white = noiseSource(121 + c), f = new Svf();
@@ -139,6 +144,34 @@ const RECIPES = {
       return f.run(drive(a.saw(pitch) + b.saw(pitch * 1.414) * 0.8, 1.4), 420 + 1500 * fall(t, 0.35), 3).bp * bump(t, 0.03, 0.4);
     };
   }), 0.75),
+  /** A dozen people a long way down, breathing out: root and fifth hold, the third above them sighs a half step (A2). */
+  sigh: () => {
+    const cycle = new Float32Array(2048);
+    for (let h = 1; h <= 18; h++) {
+      const f = 110 * h, formant = (at: number, width: number, amp: number): number => amp * Math.exp(-(((f - at) / width) ** 2));
+      const amp = 0.05 / h + formant(360, 110, 1) + formant(720, 130, 0.35) + formant(2500, 260, 0.05);      // "ooh"
+      for (let i = 0; i < 2048; i++) cycle[i]! += amp * Math.sin(TAU * h * i / 2048 + h * h);
+    }
+    return finish(take(2.6, 2, (c) => {
+      const rnd = noiseSource(311 + c * 7), breath = noiseSource(317 + c), f = new Svf();
+      const voices = Array.from({ length: 8 }, (_, i) => ({ p: new Phase(), hz: 110 * [1, 1.5, 2, 2.378][i % 4]! * (1 + rnd() * 0.007), falls: i % 4 === 3, at: 0.12 + rnd() * 0.1, rate: 4.6 + rnd() * 0.6, v: new Phase() }));
+      return (t) => {
+        const sunk = 1 - 0.0561 * (1 - fall(t - 0.8, 0.09)) * (t > 0.8 ? 1 : 0);
+        let s = 0;
+        for (const v of voices) s += cycle[Math.floor(v.p.step(v.hz * (v.falls ? sunk : 1) * (1 + v.v.sine(v.rate) * 0.004)) * 2048) & 2047]! * bump(t - v.at, 0.3, 0.5);
+        return s + f.run(breath(), 900 + 500 * fall(t, 0.5), 1).bp * bump(t, 0.25, 0.4) * 2.4;
+      };
+    }), 0.6, 0.4);
+  },
+  /** Everything aboard loses its power: a rotor running down, its blades passing slower and slower, then the last relay (A3). */
+  windDown: () => { const t = take(2, 2, (c) => {
+    const a = new Phase(), b = new Phase(), blades = new Phase(), white = noiseSource(331 + c), f = new Svf(), g = new Svf();
+    return (s) => {
+      const speed = fall(s, 0.55), hum = 24 + 196 * speed;
+      const chop = 1 - (0.25 + 0.5 * (1 - speed)) * (0.5 + 0.5 * blades.sine(1.5 + 24 * speed));
+      return (f.run(a.saw(hum) + b.saw(hum * (1.502 + c * 0.004)) * 0.6, 120 + 2200 * speed, 1.4).lp + g.run(white(), 200 + 3000 * speed, 1.6).bp * 0.7) * chop * bump(s, 0.03, 0.62);
+    };
+  }); t.forEach((d) => strike(d, 1.36, metal(196, 0.07, 0.8), 0.22)); return finish(t, 0.75, 0.1); },
   fireWall: () => finish(take(2.6, 2, (c) => {
     const white = noiseSource(221 + c), f = new Svf(), low = new Svf(), flutter = new Phase(), sub = new Phase();
     return (t) => f.run(white(), 220 + 8600 * fall(t, 0.38), 0.7).lp * bump(t, 0.02, 0.45) * 1.3 * (0.85 + 0.15 * flutter.sine(23)) + low.run(white(), 150, 1).lp * bump(t, 0.05, 0.6) * 1.1 + drive(sub.sine(38 + 60 * fall(t, 0.12)), 1.6) * bump(t, 0.004, 0.25) * 0.6;

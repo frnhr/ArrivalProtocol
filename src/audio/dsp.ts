@@ -1,6 +1,7 @@
 // Small offline synthesis kit. One-shots are computed once into buffers, so playing one costs a single buffer source and
 // gain however rich the sound is. That keeps eight explosions at once cheap.
 
+/** The rate one-shots are computed at. A buffer source converts to whatever rate the device runs at; a convolver does not. */
 export const RATE = 44100;
 export const TAU = Math.PI * 2;
 
@@ -29,9 +30,10 @@ export class Svf {
   lp = 0;
   bp = 0;
   hp = 0;
+  constructor(private readonly rate = RATE) {}
   run(x: number, hz: number, q: number): this {
     // tan(x) by a rational fit: within 2% up to the clamp, and this line runs tens of millions of times at start-up.
-    const w = Math.PI * Math.min(hz, RATE * 0.45) / RATE, x2 = w * w;
+    const w = Math.PI * Math.min(hz, this.rate * 0.45) / this.rate, x2 = w * w;
     const g = w * (15 - x2) / (15 - 6 * x2);
     const k = 1 / q;
     const h = (x - (g + k) * this.band - this.low) / (1 + g * (g + k));
@@ -55,13 +57,13 @@ export class Phase {
 
 export type Take = Float32Array[];
 
-export function take(seconds: number, channels: 1 | 2, make: (channel: number) => (t: number) => number): Take {
-  const length = Math.ceil(seconds * RATE);
+export function take(seconds: number, channels: 1 | 2, make: (channel: number) => (t: number) => number, rate = RATE): Take {
+  const length = Math.ceil(seconds * rate);
   const out: Take = [];
   for (let c = 0; c < channels; c++) {
     const sample = make(c);
     const data = new Float32Array(length);
-    for (let i = 0; i < length; i++) data[i] = sample(i / RATE);
+    for (let i = 0; i < length; i++) data[i] = sample(i / rate);
     out.push(data);
   }
   return out;
@@ -115,29 +117,32 @@ export function loopable(t: Take, overlapSeconds: number): Take {
   });
 }
 
-export function toBuffer(t: Take): AudioBuffer {
-  const buffer = new AudioBuffer({ length: t[0]!.length, numberOfChannels: t.length, sampleRate: RATE });
+export function toBuffer(t: Take, rate = RATE): AudioBuffer {
+  const buffer = new AudioBuffer({ length: t[0]!.length, numberOfChannels: t.length, sampleRate: rate });
   t.forEach((data, c) => buffer.copyToChannel(data as Float32Array<ArrayBuffer>, c));
   return buffer;
 }
 
-/** A bright hall: noise whose highs die first, with a short gap so transients stay clear of their own tail. */
-export function hall(seconds: number): Take {
+/**
+ * A bright hall: noise whose highs die first, with a short gap so transients stay clear of their own tail. Computed at the
+ * context's own rate, because a convolver throws on any other.
+ */
+export function hall(seconds: number, rate: number): AudioBuffer {
   const t = take(seconds, 2, (c) => {
-    const white = noiseSource(901 + c), dull = new Svf();
+    const white = noiseSource(901 + c), dull = new Svf(rate);
     return (s) => {
       const late = s - 0.012;
       if (late < 0) return 0;
       const open = 9000 * Math.exp(-late * 1.6) + 700;
       return dull.run(white(), open, 0.6).lp * (0.75 * Math.exp(-late / (seconds * 0.19)) + 0.25 * Math.exp(-late / (seconds * 0.05)));
     };
-  });
-  // Unit energy per channel, so the wet level is set by the send alone.
+  }, rate);
+  // The same loudness at every rate, so the wet level is set by the send alone: more samples a second carry more energy.
   for (const data of t) {
     let e = 0;
     for (const v of data) e += v * v;
-    const g = 1 / Math.sqrt(e);
+    const g = Math.sqrt(RATE / rate / e);
     for (let i = 0; i < data.length; i++) data[i]! *= g;
   }
-  return t;
+  return toBuffer(t, rate);
 }
