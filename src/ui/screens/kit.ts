@@ -1,5 +1,4 @@
-import type { Portrait } from '../../game/contracts';
-import type { Sound } from '../../game/contracts';
+import type { Portrait, Sound } from '../../game/contracts';
 import { ease, Timeline } from './clock';
 
 export type UiSound = Parameters<Sound['ui']>[0];
@@ -24,6 +23,14 @@ export function svg(markup: string, cls = ''): HTMLElement {
 }
 export const count = (n: number): string => Math.round(n).toLocaleString('en-US');
 
+const SPEAKER = '<path fill="currentColor" d="M2 8.5h5L13 3v18l-6-5.5H2z"/>';
+const SOUND_ON = `<svg viewBox="0 0 24 24" aria-hidden="true">${SPEAKER}<path fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" d="M16.5 8.5a5 5 0 0 1 0 7M19 5a10 10 0 0 1 0 14"/></svg>`;
+const SOUND_OFF = `<svg viewBox="0 0 24 24" aria-hidden="true">${SPEAKER}<path fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" d="M16.5 9l6 6M22.5 9l-6 6"/></svg>`;
+
+const speakers = new Set<(muted: boolean) => void>();
+/** The sound went on or off somewhere else (settings, a key over a battle): every speaker button on a screen follows. */
+export function showMuted(muted: boolean): void { for (const paint of speakers) paint(muted); }
+
 /** Only the screen on top hears the keyboard: settings over pause over a battle. */
 const stack: Screen[] = [];
 window.addEventListener('keydown', (e) => {
@@ -38,8 +45,9 @@ export class Screen {
   /** Return true when the key was used. Runs before the default focus movement. */
   onKey: (e: KeyboardEvent) => boolean = () => false;
   private readonly listeners = new AbortController();
+  private mute: HTMLButtonElement | null = null;
 
-  constructor(host: HTMLElement, name: string, private readonly opts: ScreenOpts) {
+  constructor(host: HTMLElement, name: string, readonly opts: ScreenOpts) {
     this.root = el('section', `ap-screen ap-${name}${opts.reducedMotion ? ' reduced' : ''}`);
     host.append(this.root);
     stack.push(this);
@@ -54,7 +62,12 @@ export class Screen {
   }
 
   key(e: KeyboardEvent): boolean {
+    // Reload, devtools, copy: the browser's own keys are never ours.
+    if (e.ctrlKey || e.metaKey || e.altKey || /^F\d/.test(e.key)) return false;
+    // Space is held down in battle. A key that is still down from the last screen must not decide anything on this one.
+    if (e.repeat && (e.key.length === 1 || e.key === 'Enter' || e.key === 'Escape')) return true;
     if (this.onKey(e)) return true;
+    if (e.code === 'KeyM' && this.mute) { this.mute.click(); return true; }
     const dir = ARROWS[e.key];
     if (dir) return this.moveFocus(dir[0], dir[1]);
     // With nothing focused, Enter means the obvious button.
@@ -67,7 +80,7 @@ export class Screen {
 
   /** Arrows walk to the nearest control in that direction. */
   private moveFocus(dx: number, dy: number): boolean {
-    const all = [...this.root.querySelectorAll<HTMLElement>('button:not(:disabled), input')].filter((b) => b.offsetParent !== null);
+    const all = [...this.root.querySelectorAll<HTMLElement>('button:not(:disabled), input')].filter((b) => b.offsetParent !== null && b.tabIndex >= 0);
     const now = document.activeElement;
     if (now instanceof HTMLInputElement && now.type === 'range' && dx) return false;
     if (!(now instanceof HTMLElement) || !this.root.contains(now)) {
@@ -99,7 +112,28 @@ export class Screen {
     b.type = 'button';
     b.addEventListener('pointerenter', () => { if (!b.disabled) this.sound('hover'); });
     b.addEventListener('focus', () => { if (b.matches(':focus-visible')) this.sound('hover'); });
-    b.addEventListener('click', () => { this.sound('click'); act(); });
+    b.addEventListener('click', (e) => {
+      // A button clicked with the mouse lets go of the keyboard: the next Space means the screen's own key again.
+      if (e.detail > 0) b.blur();
+      this.sound('click');
+      act();
+    });
+  }
+
+  /** The speaker, as in battle. M presses it from anywhere on the screen. */
+  speaker(muted: boolean, toggle: () => boolean): HTMLButtonElement {
+    const b = this.button('', 'round', () => showMuted(toggle()));
+    const paint = (off: boolean): void => {
+      b.innerHTML = off ? SOUND_OFF : SOUND_ON;
+      b.classList.toggle('off', off);
+      b.setAttribute('aria-label', off ? 'Sound is off' : 'Sound is on');
+    };
+    b.dataset.tip = 'Sound'; b.dataset.key = 'M';
+    paint(muted);
+    speakers.add(paint);
+    this.listeners.signal.addEventListener('abort', () => speakers.delete(paint));
+    this.mute = b;
+    return b;
   }
 
   /** Roll a number up or down with ticks. */
@@ -132,6 +166,18 @@ export class Screen {
 const ARROWS: Record<string, [number, number]> = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
 
 export interface Win { root: HTMLElement; bar: HTMLElement; body: HTMLElement }
+
+/** Whose folder: the same four themes as the windows in battle. */
+export type Theme = 'mine' | 'white' | 'freed' | 'plain';
+
+/** A folder window as in battle: the name on the tab, the contents in the pocket. `extra` goes on the right of the tab. */
+export function folder(name: string, theme: Theme, cls = '', extra: (Node | string)[] = []): Win {
+  const head = el('header', 'fw-head', el('span', 'fw-tab', name), el('span', 'fw-gap'), ...extra);
+  const body = el('div', 'fw-body');
+  const root = el('div', `fw ${cls}`, head, body);
+  root.dataset.theme = theme;
+  return { root, bar: head, body };
+}
 
 /** Your windows: thin square frames and a title bar. They snap open behind a bright scan line. */
 export function win(title: string, cls = '', extra: (Node | string)[] = []): Win {

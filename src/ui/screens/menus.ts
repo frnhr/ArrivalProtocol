@@ -1,10 +1,10 @@
 import type { Quality } from '../../game/contracts';
 import type { FileKind } from '../../sim/types';
-import { el, Screen, win, type ScreenOpts } from './kit';
+import { fileKey, tips } from './files';
+import { count, el, folder, LOGO_20, peopleTag, Screen, showMuted, svg, type ScreenOpts } from './kit';
 
 export type PauseChoice = 'resume' | 'settings' | 'quit';
 
-/** Over a battle or the map. Esc closes it again. */
 export interface PauseOpts extends ScreenOpts {
   /** What is going on underneath: "Gale / TIDEWATER", your folder, the people with you and safe, the bar. */
   place?: string;
@@ -15,18 +15,42 @@ export interface PauseOpts extends ScreenOpts {
   signal?: AbortSignal;
 }
 
+/** Your terminal, over a battle or the map: where you are, what you have, and three commands. Esc closes it again. */
 export async function pauseMenu(host: HTMLElement, opts: PauseOpts = {}): Promise<PauseChoice> {
   const screen = new Screen(host, 'pause', opts);
-  const w = win('paused', 'menu-win');
+  const w = folder('paused', 'mine', 'menu-win pause-win', opts.place ? [el('span', 'pm-place', opts.place)] : []);
+  if (opts.files) w.body.append(el('div', 'pm-files', ...opts.files.map((k) => fileKey(k))));
+  if (opts.people !== undefined || opts.install !== undefined) {
+    const line = el('div', 'pm-line');
+    if (opts.people !== undefined) line.append(peopleTag(opts.people));
+    if (opts.install !== undefined) {
+      const fill = el('i');
+      fill.style.width = `${opts.install}%`;
+      line.append(el('div', 'install dark', svg(LOGO_20, 'dlg-logo'), el('div', 'bar', fill), el('span', 'pct', `${count(opts.install)}%`)));
+    }
+    w.body.append(line);
+  }
+  const bar = el('i', 'pm-bar'), list = el('nav', 'pm-list', bar);
+  w.body.append(list);
   screen.root.append(w.root);
+  tips(screen);
   screen.sound('open');
   const choice = await new Promise<PauseChoice>((resolve) => {
-    w.body.append(
-      screen.button('Resume', 'primary wide', () => resolve('resume')),
-      screen.button('Settings', 'wide', () => resolve('settings')),
-      screen.button('Quit to title', 'wide', () => resolve('quit')),
-    );
+    const rows: [string, PauseChoice][] = [['resume', 'resume'], ['settings', 'settings'], ['quit to title', 'quit']];
+    for (const [label, value] of rows) {
+      const b = screen.button(label, 'pm-row', () => resolve(value));
+      // One bar for the mouse and the keyboard: pointing at a row focuses it.
+      b.addEventListener('pointerenter', () => b.focus({ preventScroll: true }));
+      b.addEventListener('focus', () => {
+        for (const r of list.children) r.classList.toggle('lit', r === b);
+        bar.style.transform = `translateY(${b.offsetTop}px)`;
+      });
+      list.append(b);
+    }
+    list.querySelector('button')!.focus({ preventScroll: true });
     screen.onKey = (e) => { if (e.key !== 'Escape') return false; resolve('resume'); return true; };
+    if (opts.signal?.aborted) resolve('resume');
+    opts.signal?.addEventListener('abort', () => resolve('resume'), { once: true });
   });
   await screen.leave(0.16);
   return choice;
@@ -44,37 +68,44 @@ export async function settingsPanel(host: HTMLElement, current: Settings, opts: 
   const screen = new Screen(host, 'settings', opts);
   let s = { ...current };
   const change = (part: Partial<Settings>): void => { s = { ...s, ...part }; opts.onChange(s); };
+  const setMuted = (muted: boolean): void => { change({ muted }); showMuted(muted); };
 
   const slider = (label: string, key: 'music' | 'effects'): HTMLElement => {
     const input = el('input');
     input.type = 'range'; input.min = '0'; input.max = '10'; input.step = '1';
     input.value = String(Math.round(s[key] * 10));
-    const paint = (): void => input.style.setProperty('--v', `${Number(input.value) * 10}%`);
+    const value = el('b', 'set-value');
+    const paint = (): void => { input.style.setProperty('--v', `${Number(input.value) * 10}%`); value.textContent = input.value; };
     paint();
-    input.addEventListener('input', () => { paint(); change({ [key]: Number(input.value) / 10 }); screen.sound('count'); });
-    return el('label', 'set-row', el('span', '', label), input);
-  };
-  const toggle = <T,>(label: string, options: [string, T][], now: T, set: (v: T) => void): HTMLElement => {
-    const buttons = options.map(([name, value]) => {
-      const b = screen.button(name, 'seg', () => { set(value); buttons.forEach((q) => q.setAttribute('aria-pressed', String(q === b))); });
-      b.setAttribute('aria-pressed', String(value === now));
-      return b;
+    input.addEventListener('input', () => {
+      paint();
+      change({ [key]: Number(input.value) / 10 });
+      // Whoever turns the sound up wants to hear it.
+      if (s.muted && s[key] > 0) { setMuted(false); sound.set(false); }
+      screen.sound('count');
     });
-    return el('div', 'set-row', el('span', '', label), el('div', 'segs', ...buttons));
+    return el('label', 'set-row', el('span', '', label), el('span', 'set-slide', input, value));
   };
+  const toggle = <T,>(label: string, options: [string, T][], now: T, act: (v: T) => void): { row: HTMLElement; set(v: T): void } => {
+    const buttons = options.map(([name, value]) => screen.button(name, 'seg', () => { act(value); set(value); }));
+    const set = (v: T): void => buttons.forEach((b, i) => b.setAttribute('aria-pressed', String(options[i]![1] === v)));
+    set(now);
+    return { row: el('div', 'set-row', el('span', '', label), el('div', 'segs', ...buttons)), set };
+  };
+  const sound = toggle('Sound', [['On', false], ['Off', true]], s.muted, setMuted);
 
-  const w = win('settings', 'menu-win settings-win');
+  const w = folder('settings', 'mine', 'menu-win settings-win');
   screen.root.append(w.root);
   screen.sound('open');
   await new Promise<void>((resolve) => {
     w.body.append(
-      slider('Music', 'music'), slider('Effects', 'effects'),
+      sound.row, slider('Music', 'music'), slider('Effects', 'effects'),
       toggle('Motion', [['Full', false], ['Reduced', true]], s.reducedMotion, (v) => {
         screen.root.classList.toggle('reduced', v);
         change({ reducedMotion: v });
-      }),
-      toggle<Settings['quality']>('Quality', [['Low', 'low'], ['High', 'high']], s.quality, (v) => change({ quality: v })),
-      el('div', 'set-row', el('span', '', 'Save'), eraseButton(screen, opts.onEraseSave)),
+      }).row,
+      toggle<Settings['quality']>('Quality', [['Auto', 'auto'], ['High', 'high'], ['Low', 'low']], s.quality, (v) => change({ quality: v })).row,
+      el('div', 'set-row', el('span', '', 'Progress'), eraseButton(screen, opts.onEraseSave)),
       screen.button('Done', 'primary wide', resolve),
     );
     screen.onKey = (e) => { if (e.key !== 'Escape') return false; resolve(); return true; };

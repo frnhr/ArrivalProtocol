@@ -2,7 +2,10 @@ import type { MapNode, Run } from '../../sim/run';
 import type { State } from '../../sim/types';
 import type { ScoutAsk } from './scout.worker';
 
-/** Reads systems ahead of time. What waits there depends on your convoy, so the fleet is part of the key. */
+/**
+ * Reads systems ahead of time. What waits there is dealt for the fleet as it left the last battle, so that is the key:
+ * moving files about on the map changes nothing out there, and the report must not flicker for it.
+ */
 export class Scout {
   private readonly worker = new Worker(new URL('./scout.worker.ts', import.meta.url), { type: 'module' });
   private readonly known = new Map<string, State | null>();
@@ -12,7 +15,7 @@ export class Scout {
     this.worker.onerror = (e) => { throw new Error(`scout failed: ${e.message}`); };
   }
 
-  private key(n: MapNode): string { return `${n.id}|${JSON.stringify(this.run.fleet)}`; }
+  private key(n: MapNode): string { return `${n.id}|${JSON.stringify(this.run.scouted)}`; }
 
   look(nodes: readonly MapNode[]): void {
     for (const n of nodes) {
