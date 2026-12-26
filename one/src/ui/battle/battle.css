@@ -1,0 +1,543 @@
+/* The battle UI. Four colours carry meaning (DESIGN.md): cyan is you and your hands, amber is people, white is the update,
+   red is about to hurt. Everything else is graphite. Motion uses transform and opacity only. */
+
+.bt { position: absolute; inset: 0; overflow: hidden; pointer-events: none; font: 500 12px/1 var(--mono); color: var(--ink); }
+.bt[hidden] { display: none; }
+:where(.bt) svg { display: block; }
+.bt > div, .bt-wires { position: absolute; }
+.bt-windows, .bt-fx { inset: 0; isolation: isolate; }
+.bt-wires { inset: 0; width: 100%; height: 100%; }
+
+/* ---------------------------------------------------------------- whose folder is it */
+
+.bt [data-theme='mine'] { --accent: #3fe0ff; --panel: rgba(4, 17, 28, .9); --text: #d8f8ff; --faint: rgba(63, 224, 255, .5); --cell: #3fe0ff; --glyph: #04202b; --tile: rgba(63, 224, 255, .13); --track: rgba(63, 224, 255, .2); --pip: #3fe0ff; --tab: #3fe0ff; --tabtext: #04202b; --round: 3px; }
+.bt [data-theme='white'] { --accent: #f4f8ff; --panel: rgba(240, 245, 252, .97); --text: #0c1622; --faint: rgba(12, 22, 34, .5); --cell: #1b2735; --glyph: #f4f8ff; --tile: #d9e2ec; --track: #a9b7c7; --pip: #1b2735; --tab: #ffffff; --tabtext: #0c1622; --round: 7px; }
+.bt [data-theme='freed'] { --accent: #ffb347; --panel: rgba(38, 23, 7, .92); --text: #ffe9c9; --faint: rgba(255, 179, 71, .5); --cell: #ffb347; --glyph: #2b1703; --tile: rgba(255, 179, 71, .15); --track: rgba(255, 179, 71, .22); --pip: #ffb347; --tab: #ffb347; --tabtext: #2b1703; --round: 3px; }
+.bt [data-theme='plain'] { --accent: #77838f; --panel: rgba(24, 29, 36, .9); --text: #dfe4e8; --faint: rgba(200, 208, 216, .45); --cell: #a8b2bb; --glyph: #171c22; --tile: rgba(255, 255, 255, .08); --track: rgba(255, 255, 255, .16); --pip: #d3dae0; --tab: #4a5560; --tabtext: #eef1f4; --round: 3px; }
+
+/* ---------------------------------------------------------------- folder windows */
+
+/* mine: your folder. full: everything spelled out. slim and mini: names, or icons only; .wide = open under the pointer. */
+.bt-win { position: absolute; left: 0; top: 0; will-change: transform; }
+.bt-win.mine { z-index: 3; }
+.bt-win.wide { z-index: 5; }
+.bt-box { position: relative; transition: transform .14s ease-out, filter .16s, opacity .16s; }
+
+/* The tab makes the outline of a paper folder: the name on the tab, the files in the pocket. */
+.bt-tab { height: 20px; display: inline-flex; align-items: center; gap: 6px; padding: 0 9px; max-width: 100%; background: var(--tab); color: var(--tabtext); font-weight: 700; font-size: 12px; letter-spacing: .04em; white-space: nowrap; border-radius: var(--round) var(--round) 0 0; clip-path: polygon(0 0, calc(100% - 7px) 0, 100% 100%, 0 100%); padding-right: 14px; }
+.mine .bt-tab { height: 25px; font-size: 14px; }
+:is(.mini, .slim) .bt-tab { max-width: none; position: absolute; bottom: 100%; left: 0; display: none; }
+.wide .bt-tab { display: inline-flex; height: 21px; }
+.bt-nap { font-weight: 700; opacity: .75; }
+.bt-nap:empty { display: none; }
+.bt-heat { display: none; align-items: center; gap: 3px; padding: 1px 6px 1px 4px; border-radius: 3px; background: rgba(4, 20, 30, .85); color: #fff; font-size: 12px; letter-spacing: 0; }
+.bt-heat svg { width: 12px; height: 12px; } .heated .bt-heat { display: inline-flex; } .short .bt-heat { background: var(--danger); }
+
+.bt-files { position: relative; background: var(--panel); border: 2px solid var(--accent); border-radius: 0 var(--round) var(--round) var(--round); box-shadow: 0 5px 14px rgba(0, 8, 18, .38); }
+:is(.mini, .slim) .bt-files { border-radius: 5px; border-width: 1.5px; }
+.wide .bt-files { box-shadow: 0 0 0 1px rgba(3, 12, 20, .8), 0 12px 30px rgba(0, 6, 14, .7); }
+
+.bt-crew { position: absolute; z-index: 2; right: 0; top: 1px; height: 17px; display: none; align-items: center; gap: 4px; padding: 0 5px; border-radius: 3px; background: rgba(20, 12, 3, .82); color: var(--people); font-weight: 700; }
+.bt-crew i { width: 6px; height: 8px; background: var(--people); border-radius: 1px; box-shadow: 0 0 5px var(--people); }
+.crewed .bt-crew { display: flex; }
+:is(.mini, .slim) .bt-crew { display: none; }
+.wide.crewed .bt-crew { display: flex; top: -21px; }
+.mine .bt-crew { top: 3px; height: 19px; font-size: 13px; }
+/* On the way down what burns matters more, and the people are counted in the corner. */
+.mine.heated .bt-crew { display: none; }
+
+/* Falling into the planet: beats left, under the window. */
+.bt-ttl { position: absolute; left: 0; top: 100%; margin-top: 3px; height: 17px; display: none; align-items: center; padding: 0 5px; border-radius: 3px; background: rgba(8, 13, 20, .85); color: var(--ink); font-weight: 700; }
+.bt-ttl::before { content: ''; margin-right: 4px; border: 4px solid transparent; border-top: 6px solid currentColor; border-bottom: 0; }
+.falling .bt-ttl { display: flex; }
+/* A flare is near and your ship is in the shade. */
+.bt-shade { display: none; color: #04202b; }
+.bt-shade svg { width: 15px; height: 15px; }
+.shaded .bt-shade { display: block; }
+.bt-ttl.soon { color: var(--danger); animation: bt-blink .5s infinite alternate; }
+
+.asleep .bt-files { filter: saturate(.2) brightness(.8); }
+
+/* A bubble keeps hands out: a glass dome over the whole window. */
+.bt-bubble { display: none; position: absolute; inset: 14px -9px -9px; border: 2.5px solid rgba(222, 240, 246, .95); border-radius: 20px; background: linear-gradient(145deg, rgba(255, 255, 255, .5), rgba(255, 255, 255, .06) 32%, rgba(180, 215, 225, .22)); box-shadow: inset 0 0 14px rgba(255, 255, 255, .55), 0 0 10px rgba(222, 240, 246, .5); }
+.closed .bt-bubble { display: block; }
+
+/* ---------------------------------------------------------------- tiles */
+
+.bt-tile { position: absolute; left: 3px; right: 3px; top: 3px; transform: translate(var(--x, 0px), var(--y, 0px)); height: calc(var(--row) - 2px); display: flex; align-items: center; background: var(--tile); color: var(--text); border-radius: 2px; transition: transform .2s cubic-bezier(.3, 1.35, .5, 1); }
+.mine .bt-tile { top: 4px; left: 4px; right: 4px; font-size: 14px; }
+:is(.mini, .slim) .bt-tile { top: 2px; left: 2px; right: 2px; }
+.bt-ico { position: relative; flex: none; width: 26px; align-self: stretch; display: grid; place-items: center; background: var(--cell); color: var(--glyph); border-radius: 2px; transition: transform .1s; }
+.bt-ico svg { width: 18px; height: 18px; }
+.mine .bt-ico { width: 34px; }
+.mine .bt-ico svg { width: 24px; height: 24px; }
+:is(.mini, .slim) .bt-ico { width: 23px; }
+/* A program works on the file under it: its icon points down into the next tile. */
+.program .bt-ico::after { content: ''; position: absolute; left: 50%; top: 100%; margin-left: -6px; border: 6px solid transparent; border-top-color: var(--cell); border-bottom: 0; filter: drop-shadow(0 1px 0 var(--glyph)); }
+.bt-name { flex: 1; padding-left: 6px; white-space: nowrap; font-weight: 700; }
+.bt-name em { font-style: normal; font-weight: 500; opacity: .55; }
+.bt-win:not(.mine) .bt-name em { letter-spacing: -.07em; }
+.mini:not(.wide) :is(.bt-name, .bt-dots) { display: none; }
+.slim:not(.wide) :is(.bt-name em, .bt-dots) { display: none; }
+/* An icon strip keeps the countdown: small pips along the foot of the icon, so they take the glyph's colour. */
+.mini:not(.wide) .bt-tile { --pip: var(--glyph); --track: color-mix(in srgb, var(--glyph) 30%, var(--cell)); }
+.mini:not(.wide) .bt-ico { width: 100%; }
+.mini:not(.wide) .timed .bt-ico { place-items: start center; padding-top: 1px; }
+.mini:not(.wide) .timed .bt-ico svg { width: 16px; height: 16px; }
+.mini:not(.wide) .bt-pips { left: 2px; right: 2px; bottom: 1px; height: 4px; gap: 1px; }
+.slim:not(.wide) .bt-pips { left: 28px; right: 4px; }
+.bt-dots { display: flex; gap: 2px; padding-right: 5px; }
+.bt-dots i { width: 4px; height: 4px; border-radius: 50%; background: var(--text); opacity: .8; }
+.mine .bt-dots { gap: 3px; padding-right: 7px; }
+.mine .bt-dots i { width: 5px; height: 5px; }
+
+/* The countdown: one pip a beat, draining from the right. */
+.bt-pips { display: none; position: absolute; left: 32px; right: 5px; bottom: 2px; height: 4px; gap: 2px; }
+.mine .bt-pips { left: 40px; bottom: 4px; height: 6px; right: 7px; }
+.timed .bt-pips { display: flex; }
+.timed .bt-name { padding-bottom: 9px; }
+.timed .bt-dots { padding-bottom: 9px; }
+/* The one name so long that its ending would run into the size beside it. */
+.bt-win:not(.mine) .k-launcher .bt-name em { display: none; }
+.bt-pips i { flex: 1; background: var(--track); overflow: hidden; border-radius: 1px; }
+.bt-pips b { display: block; height: 100%; background: var(--pip); transform-origin: 0 50%; }
+.stalled .bt-pips { opacity: .4; }
+.bt-pips i.hot b { background: #fffdf2; }
+.bt-pips i.hot { overflow: visible; box-shadow: 0 0 0 1px rgba(10, 16, 24, .8), 0 0 9px 1px #fff; animation: bt-hot .32s infinite alternate; }
+.hostile.last .bt-pips i:first-child b { background: var(--danger); }
+.hostile.last .bt-pips i:first-child { box-shadow: 0 0 0 1px var(--danger), 0 0 8px var(--danger); animation: bt-pulse .42s infinite alternate; }
+.hostile:is(.last, .acts) .bt-ico { background: var(--danger); color: #fff; }
+.up .bt-ico { border-radius: 14px 14px 2px 2px; }
+.up:not(.charging) .bt-ico svg { filter: drop-shadow(0 0 4px var(--glyph)); }
+.charging .bt-pips b { opacity: .6; }
+
+.locked .bt-ico::before { content: ''; position: absolute; inset: 0; background: repeating-linear-gradient(135deg, transparent 0 4px, rgba(120, 132, 145, .75) 4px 7px); }
+
+/* you.ai is alive. */
+.k-you { background: var(--you); color: #04202b; animation: bt-alive 2.4s ease-in-out infinite; }
+.k-you .bt-name em { opacity: .7; }
+.k-you .bt-dots i { background: #04202b; }
+.k-you .bt-ico { background: #04202b; color: var(--you); }
+.bt-face { overflow: visible; }
+.bt-face rect, .bt-face .bt-gasp { fill: #04202b; }
+.bt-smile { fill: none; stroke: #04202b; stroke-width: 2; stroke-linecap: round; }
+.bt-gasp { display: none; }
+.bt-eyes { transform-origin: 12px 9.5px; animation: bt-eyes 5.2s infinite; }
+.scared .bt-smile { display: none; }
+.scared .bt-gasp { display: block; }
+.scared .bt-face { animation: bt-tremble .16s infinite; }
+
+/* update.2.0 is the one file on a white ship you came for. */
+.k-update { background: repeating-linear-gradient(115deg, #0f1a27 0 9px, #1d2b3b 9px 18px); color: #f4f8ff; }
+.k-update .bt-ico { background: #f4f8ff; color: #0f1a27; box-shadow: inset 0 0 0 1.5px #0f1a27; }
+.k-update .bt-dots i { background: #f4f8ff; }
+:is(.mine, .bt-skin) .k-update { background: #f4f8ff; color: #0c1622; box-shadow: 0 0 14px rgba(244, 248, 255, .7); }
+.mine .k-update .bt-ico { background: #0c1622; color: #f4f8ff; }
+.mine .k-update .bt-dots i { background: #0c1622; }
+.mine .k-update .bt-pips i { background: rgba(12, 22, 34, .25); }
+.mine .k-update .bt-pips b { background: #0c1622; }
+
+.bt-tile.hover { box-shadow: 0 0 0 2px var(--you); }
+.bt-tile.hover .bt-ico { transform: scale(1.1); }
+.bt-tile.held { opacity: .32; }
+.bt-tile.digging { box-shadow: 0 0 0 2px var(--you); }
+.bt-tile.digging .bt-ico { animation: bt-tremble .12s infinite; }
+/* In the way: every file on top of the one you want costs a beat. The same hatching as in the price at your hand. */
+.bt-tile.inway::before { content: ''; position: absolute; inset: 0; z-index: -1; border-radius: 2px; background: repeating-linear-gradient(135deg, rgba(63, 224, 255, .36) 0 3px, transparent 3px 9px); box-shadow: inset 0 0 0 1.5px rgba(63, 224, 255, .8); }
+.bt-tile.inway::after { content: '+1'; position: absolute; z-index: 2; right: 5px; top: 50%; margin-top: -9px; height: 18px; padding: 0 4px; border-radius: 3px; background: #04202b; color: var(--you); font: 700 13px/18px var(--mono); }
+.bt-tile.inway.marked::after { right: 26px; }
+.bt-tile.inway .bt-dots { visibility: hidden; }
+:is(.mini, .slim):not(.wide) .bt-tile.inway::after { display: none; }
+.bt-tile.doomed { box-shadow: 0 0 0 2px var(--you); }
+.bt-tile.doomed::after { content: ''; position: absolute; left: 28px; right: 4px; top: 50%; height: 3px; background: var(--you); }
+
+/* What is about to happen to a file, and the beat it happens: a plate at its edge. Red for a loss, cyan for a gain. */
+.bt-mark { display: none; position: absolute; right: -9px; top: 50%; height: 20px; margin-top: -10px; align-items: center; gap: 2px; padding: 0 6px 0 4px; border-radius: 10px; background: var(--danger); color: #fff; font: 700 14px/1 var(--display); box-shadow: 0 0 0 2px rgba(10, 6, 8, .85); z-index: 1; }
+.bt-mark svg { width: 12px; height: 12px; }
+.marked .bt-mark { display: flex; }
+.bt-mark:is([data-mark='take'], [data-mark='fuse'], [data-mark='sun']) svg { width: 14px; height: 14px; }
+/* A hook takes it: the claw on a dark plate, and the tile already leans out of the folder. */
+.bt-mark[data-mark='take'] { background: #0c1622; color: #f4f8ff; box-shadow: 0 0 0 2px #f4f8ff; }
+.robbed .bt-mark[data-mark='take'] { box-shadow: 0 0 0 2px var(--danger); }
+.bt-tile.taken { --x: 9px; }
+.bt-tile.robbed { box-shadow: 0 0 0 2px var(--danger); }
+.bt-mark[data-mark='scoop'] { background: var(--you); color: #04202b; }
+.bt-tile.scooped { box-shadow: 0 0 0 2px var(--you), 0 0 12px rgba(63, 224, 255, .6); }
+/* The bomb you planted burns down: three, two, one. */
+.bt-tile.lit .bt-ico { background: var(--danger); color: #fff; animation: bt-pulse .4s infinite alternate; }
+.bt-tile.lit .bt-pips b { background: var(--danger); }
+.lit .bt-mark[data-mark='fuse'] { height: 24px; margin-top: -12px; border-radius: 12px; font-size: 18px; animation: bt-pulse .4s infinite alternate; }
+.bt-tile.burns { box-shadow: inset 0 0 0 2px var(--danger), inset 14px 0 16px -4px rgba(255, 59, 78, .8), 0 0 12px rgba(255, 59, 78, .65); animation: bt-ember .5s infinite alternate; }
+.mini:not(.wide) .bt-mark { right: auto; left: 17px; }
+.mini.dies .bt-mark, .bt-card .bt-mark { display: none; }
+
+/* Unlocked by the last run: this is the one. */
+.bt-new { position: absolute; left: calc(100% - 5px); bottom: 3px; padding: 2px 4px; border-radius: 3px; background: #0b1420; color: #fff; box-shadow: 0 0 0 1px rgba(223, 233, 242, .75); font: 700 12px/1 var(--display); letter-spacing: .03em; z-index: 1; }
+/* At the edge, so that it hides neither the icon nor the name; there the news of what happens to the file goes first. */
+.marked .bt-new { display: none; }
+:is(.bt-card, .bt-cargo, .bt-demo) .bt-new { display: none; }
+
+/* The trace will finish: the update hangs over your folder, where it is going to land. */
+.bt-ghost { display: none; position: absolute; left: 4px; right: 4px; top: -13px; height: var(--row); z-index: 72; }
+.bt-ghost.on { display: block; animation: bt-hang .7s ease-in-out infinite alternate; }
+.bt-ghost .bt-tile { inset: 0; height: 100%; background: rgba(244, 248, 255, .88); outline: 2px dashed #0c1622; outline-offset: -4px; font-size: 14px; }
+.bt-ghost .bt-ico { width: 34px; }
+.bt-ghost-at { position: absolute; right: -9px; top: 50%; margin-top: -12px; min-width: 24px; height: 24px; padding: 0 6px; border-radius: 12px; display: grid; place-items: center; background: var(--danger); color: #fff; font: 700 15px/1 var(--display); box-shadow: 0 0 0 2px rgba(10, 6, 8, .85); }
+
+/* Free slots. Yours are places to put things; on other ships one line of small cells is enough to count them. */
+.bt-hollows { position: absolute; left: 3px; right: 3px; top: 3px; display: flex; gap: 2px; transition: transform .2s; }
+.mine .bt-hollows { left: 4px; right: 4px; top: 4px; }
+:is(.mini, .slim) .bt-hollows { left: 2px; right: 2px; top: 2px; }
+.bt-hollows i { flex: 1; border: 1px solid var(--faint); border-radius: 2px; }
+.mini:not(.wide) .bt-hollows { gap: 1px; }
+.bt-hollows.rows { flex-direction: column; }
+.bt-hollows.rows i { border: 1.5px dashed rgba(63, 224, 255, .42); background: rgba(63, 224, 255, .035); }
+
+.bt-insert { position: absolute; left: -7px; right: -7px; top: -2px; height: 4px; border-radius: 2px; background: var(--you); box-shadow: 0 0 0 1.5px rgba(3, 14, 22, .9), 0 0 12px 2px var(--you); opacity: 0; z-index: 60; transition: transform .09s; }
+.bt-insert::before, .bt-insert::after { content: ''; position: absolute; top: -4px; border: 6px solid transparent; }
+.bt-insert::before { left: -6px; border-left-color: var(--you); }
+.bt-insert::after { right: -6px; border-right-color: var(--you); }
+.bt-insert.on { opacity: 1; }
+.waiting .bt-insert { animation: bt-blink .28s infinite alternate; }
+/* An order that waits its turn: a dashed line, and a plate that says so. */
+.next .bt-insert.on { background: repeating-linear-gradient(90deg, var(--you) 0 8px, #04121c 8px 13px); box-shadow: 0 0 0 1.5px rgba(3, 14, 22, .9); }
+.bt-next { left: 0; top: 0; z-index: 1; display: none; align-items: center; gap: 5px; height: 26px; padding: 0 8px; border-radius: 4px; background: rgba(4, 14, 23, .94); outline: 1.5px dashed var(--you); color: var(--you); font: 700 13px/1 var(--mono); }
+.bt-next.on { display: flex; }
+.bt-next svg { width: 17px; height: 17px; }
+
+/* ---------------------------------------------------------------- a file in the hand */
+
+.holding .legal .bt-box { transform: translateY(-4px); }
+.holding .legal .bt-files { box-shadow: 0 0 0 2px var(--you), 0 0 20px rgba(63, 224, 255, .6), 0 12px 20px rgba(0, 8, 18, .4); }
+/* Once one is chosen the others step back. */
+.holding.aimed .legal:not(.over) .bt-files { box-shadow: 0 0 0 1px rgba(63, 224, 255, .75), 0 5px 14px rgba(0, 8, 18, .38); }
+.holding.aimed .legal:not(.over) .bt-box { transform: none; }
+.holding .illegal:not(.source) .bt-box { opacity: .72; filter: grayscale(.85) brightness(.5); }
+.holding .over .bt-box { transform: translateY(-5px) scale(1.05); }
+.holding .over .bt-files { box-shadow: 0 0 0 3.5px var(--you), 0 0 34px 4px rgba(63, 224, 255, .85); }
+.holding .refuses .bt-box { opacity: .75; filter: none; }
+
+.bt-card, .bt-cargo, .bt-demo { left: 0; top: 0; width: 158px; height: 34px; --row: 34px; display: none; will-change: transform; }
+.bt-card { transition: opacity .1s; }
+.bt-card.away { opacity: 0; }
+.bt-card.on, .bt-cargo.on, .bt-demo.on { display: block; }
+.bt-card .bt-tile, .bt-cargo .bt-tile, .bt-demo .bt-tile { inset: 0; height: 32px; font-size: 14px; background: #06202e; box-shadow: 0 0 0 2px var(--you), 0 12px 22px rgba(0, 8, 18, .55), 0 0 18px rgba(63, 224, 255, .45); }
+:is(.bt-card, .bt-cargo, .bt-demo) .bt-ico { width: 34px; }
+:is(.bt-card, .bt-cargo, .bt-demo) .bt-ico svg { width: 24px; height: 24px; }
+:is(.bt-card, .bt-cargo, .bt-demo) .bt-tile:not(.k-you):not(.k-update) .bt-dots i { background: var(--you); }
+:is(.bt-card, .bt-cargo, .bt-demo) .k-you { background: var(--you); }
+:is(.bt-card, .bt-cargo, .bt-demo) .k-update { background: #f4f8ff; color: #0c1622; }
+:is(.bt-card, .bt-cargo, .bt-demo) .k-update .bt-dots i { background: #0c1622; }
+.bt-card.no .bt-tile { opacity: .8; filter: grayscale(.7); }
+.bt-card:is(.burns, .dead) .bt-tile { box-shadow: 0 0 0 2.5px var(--danger), 0 0 22px rgba(255, 59, 78, .8); }
+
+/* The price, in beats: hatched while you dig, solid while it flies. */
+.bt-cost { left: 0; top: 0; display: none; align-items: center; gap: 7px; height: 28px; padding: 0 9px 0 8px; border-radius: 5px; background: rgba(4, 14, 23, .92); box-shadow: 0 0 0 1.5px var(--you); color: var(--you); will-change: transform; }
+.bt-cost.on { display: flex; }
+.bt-cost.idle { opacity: .72; box-shadow: none; }
+.bt-cost-beats { display: flex; gap: 3px; }
+.bt-cost-beats i { width: 9px; height: 13px; border-radius: 1.5px; background: var(--you); }
+.bt-cost-beats i.dig { background: repeating-linear-gradient(135deg, var(--you) 0 2px, transparent 2px 4.5px); box-shadow: inset 0 0 0 1.5px var(--you); }
+.bt-cost-count { font: 700 20px/1 var(--display); }
+.bt-cost-count:empty, .bt-why:empty { display: none; }
+.bt-why { font: 700 15px/1 var(--mono); color: var(--ink); white-space: nowrap; }
+.bt-cost.no { box-shadow: 0 0 0 1.5px var(--line-strong); }
+.bt-danger { display: none; }
+.bt-danger svg { width: 22px; height: 22px; }
+.bt-cost.dead { background: var(--danger); box-shadow: 0 0 0 2px #fff, 0 0 26px var(--danger); color: #fff; animation: bt-pulse .3s infinite alternate; }
+.bt-cost.dead .bt-danger { display: block; }
+.bt-cost.dead .bt-cost-beats i { background: #fff; }
+
+.bt-tip { left: 0; top: 0; width: 218px; padding: 8px 10px; border-radius: 4px; background: rgba(5, 12, 20, .94); color: var(--ink); line-height: 1.45; opacity: 0; transition: opacity .12s; z-index: 6; }
+.bt-tip b { display: flex; align-items: center; justify-content: space-between; font-weight: 700; }
+.bt-tip-more { margin-top: 4px; color: var(--you); }
+.bt-tip.on { opacity: 1; }
+.bt kbd { font: 700 12px/1 var(--mono); padding: 3px 7px 4px; border-radius: 3px; background: rgba(214, 226, 236, .92); color: #0c1622; box-shadow: 0 2px 0 #7d8b99; }
+
+.bt-demo.arrow { width: 42px; height: 42px; }
+.bt-demo-hand { left: 0; top: 0; opacity: 0; display: none; filter: drop-shadow(0 4px 5px rgba(0, 0, 0, .5)); }
+.bt-demo-hand.on { display: block; }
+.bt-demo-hand svg { display: none; }
+.bt-demo-hand[data-pose='open'] .open, .bt-demo-hand[data-pose='hold'] .hold, .bt-demo-hand[data-pose='tap'] .tap { display: block; }
+.bt-demo-ring { left: 0; top: 0; width: 80px; height: 80px; border-radius: 50%; border: 5px solid var(--you); display: none; }
+.bt-demo-ring.on { display: block; }
+
+/* ---------------------------------------------------------------- windows that die, crack, change hands */
+
+.bt-crack { display: none; position: absolute; left: 0; right: 0; top: 0; width: 100%; height: 100%; overflow: visible; z-index: 70; }
+.bt-crack path { fill: none; stroke: #14060a; stroke-width: 3; vector-effect: non-scaling-stroke; stroke-linejoin: bevel; filter: drop-shadow(0 0 3px var(--danger)) drop-shadow(0 0 1px var(--danger)); }
+.bt-crackat { display: none; position: absolute; right: -10px; top: -10px; min-width: 24px; height: 24px; padding: 0 6px; border-radius: 12px; place-items: center; background: var(--danger); color: #fff; font: 700 15px/1 var(--display); box-shadow: 0 0 0 2px rgba(10, 6, 8, .85); z-index: 71; }
+.dies .bt-crack { display: block; }
+.dies .bt-crackat { display: grid; }
+.dies .bt-files { border-color: var(--danger); }
+
+.gone-shatter .bt-box { animation: bt-shatter .5s ease-in forwards; }
+.gone-fall .bt-box { animation: bt-fall .5s ease-in forwards; }
+.bt-box.thunk { animation: bt-thunk .3s cubic-bezier(.2, .8, .3, 1); }
+.bt-box.shake { animation: bt-shake .26s linear; }
+.bt-box.quake { animation: bt-quake .42s linear; }
+.bt-box.quake .bt-files { animation: bt-redflash .42s; }
+.bt-box.wiped .bt-files::after, .bt-box.infected .bt-files::after { content: ''; position: absolute; inset: -3px; z-index: 80; background: linear-gradient(90deg, transparent, #fff 0 10px, #f4f8ff 10px); animation: bt-wipe .7s cubic-bezier(.6, 0, .3, 1) forwards; }
+.bt-box.infected .bt-files::after { animation-direction: reverse; animation-duration: .5s; }
+.bt-box.popped .bt-files::after { content: ''; position: absolute; inset: -9px; border: 3px solid #e6f4f8; border-radius: 20px; animation: bt-pop .4s ease-out forwards; }
+
+.bt-tile.mounted { animation: bt-mounted .34s cubic-bezier(.2, .8, .3, 1); z-index: 50; }
+.bt-tile.slammed { animation: bt-slammed .4s cubic-bezier(.2, .8, .3, 1); }
+.bt-tile.forged { animation: bt-forged .4s linear; }
+.bt-tile.stolen { animation: bt-stolen .4s; }
+
+.bt-skin { position: absolute; }
+.bt-skin .bt-tile { inset: 0; height: 100%; }
+.bt-skin .bt-ico { width: 26px; }
+.bt-skin :is(.bt-mark, .bt-new) { display: none; }
+.bt-ember { position: absolute; inset: 0; background-repeat: no-repeat; }
+.bt-ash { position: absolute; width: 8px; height: 6px; background: #17110f; }
+.bt-ash.lit { background: var(--danger); box-shadow: 0 0 6px var(--danger); }
+.bt-bite { position: absolute; background: #f4f8ff; }
+
+.bt-saved { position: absolute; color: var(--people); font: 700 30px/1 var(--display); text-shadow: 0 0 1px #1d0f00, 0 2px 0 #1d0f00, 0 0 18px rgba(255, 179, 71, .7); display: grid; justify-items: center; gap: 5px; }
+.bt-saved-lights { display: flex; gap: 3px; }
+.bt-saved-lights i { width: 7px; height: 10px; border-radius: 1px; background: var(--people); box-shadow: 0 0 0 1.5px #1d0f00, 0 0 9px var(--people); }
+
+/* People died here. Their colour, gone dim. */
+.bt-lost { position: absolute; color: #b98238; font: 700 28px/1 var(--display); text-shadow: 0 0 3px #140a00, 0 2px 0 #140a00, 0 0 14px #140a00; display: grid; justify-items: center; gap: 5px; }
+.bt-lost-lights { display: flex; gap: 3px; }
+.bt-lost-lights div { width: 7px; height: 10px; border-radius: 1px; background: var(--people); box-shadow: 0 0 0 1.5px #1d0f00; }
+
+.bt-combo { position: absolute; white-space: nowrap; }
+.bt-combo-text { position: relative; font: 700 50px/1 var(--display); letter-spacing: .01em; color: var(--you); -webkit-text-stroke: 10px #04121c; paint-order: stroke fill; filter: drop-shadow(0 5px 0 #04121c); }
+.bt-combo-bar { height: 7px; margin: 4px 10px 0; background: var(--you); box-shadow: 0 0 0 3px #04121c; transform-origin: 0 50%; }
+
+.bt-refuse { position: absolute; padding: 7px 11px; border-radius: 4px; background: var(--ink); color: #0c1622; font: 700 15px/1 var(--mono); white-space: nowrap; box-shadow: 0 6px 16px rgba(0, 8, 18, .5); }
+
+/* ---------------------------------------------------------------- tethers */
+
+.bt-tether { --c: rgba(190, 202, 212, .7); }
+.bt-tether[data-theme='mine'] { --c: #3fe0ff; }
+.bt-tether[data-theme='white'] { --c: #f4f8ff; }
+.bt-tether[data-theme='freed'] { --c: #ffb347; }
+.bt-tether path { fill: none; stroke: var(--c); stroke-width: 1.5; }
+.bt-tether rect { fill: var(--c); }
+
+/* ---------------------------------------------------------------- the edges of the screen */
+
+.bt-install { left: 0; right: 0; top: 0; height: 5px; background: rgba(5, 11, 19, .55); }
+.bt-install-fill { height: 100%; background: var(--rival); transform-origin: 0 50%; will-change: transform; box-shadow: 0 0 10px rgba(244, 248, 255, .8); }
+/* 2.0 has something to say. */
+.bt-voice { left: 16px; top: 35px; display: none; align-items: center; gap: 8px; max-width: min(460px, 40vw); padding: 8px 14px 8px 9px; border-radius: 19px; background: #f4f8ff; color: #1b2735; font: 700 14px/1.3 var(--mono); box-shadow: 0 6px 18px rgba(0, 8, 18, .45); z-index: 6; }
+.bt-voice svg { flex: none; width: 20px; height: 20px; color: #8b99b0; }
+.bt-voice b { color: #6b7a92; }
+.bt-voice.on { display: flex; animation: bt-says 3.2s cubic-bezier(.2, .9, .3, 1) both; }
+
+.bt-install-label { left: 16px; top: 15px; font-weight: 700; color: var(--rival); letter-spacing: .05em; text-shadow: 0 1px 4px rgba(0, 8, 18, .9); }
+
+.bt-gate { left: 50%; top: 16px; transform: translateX(-50%); display: flex; align-items: center; gap: 10px; }
+.bt-gate.queued .bt-jump { outline: 2px dashed var(--you); outline-offset: 3px; animation: bt-blink .4s infinite alternate; }
+.bt-lamps { display: flex; gap: 5px; }
+.bt-lamps.right { flex-direction: row-reverse; }
+.bt-lamp { position: relative; width: 9px; height: 13px; border-radius: 3px; background: rgba(9, 17, 27, .72); box-shadow: 0 0 0 1.5px rgba(205, 220, 232, .5); transition: background .2s; }
+.bt-lamp.on { background: var(--you); box-shadow: 0 0 0 1.5px #04121c, 0 0 10px var(--you); }
+/* Company arrives when the light gets here. */
+.bt-notch { position: absolute; left: -5px; right: -5px; top: -14px; height: 32px; pointer-events: auto; }
+.bt-notch::before { content: ''; position: absolute; left: 50%; top: 3px; margin-left: -6px; border: 6px solid transparent; border-top: 8px solid var(--rival); border-bottom: 0; filter: drop-shadow(0 0 1px #04121c) drop-shadow(0 0 4px rgba(244, 248, 255, .8)); }
+.bt-jump { display: flex; align-items: center; justify-content: center; gap: 10px; pointer-events: auto; height: 32px; min-width: 112px; padding: 0 16px; border-radius: 4px; background: rgba(7, 14, 23, .8); box-shadow: 0 0 0 1.5px rgba(205, 220, 232, .4); color: var(--ink); font: 700 15px/1 var(--display); letter-spacing: .06em; cursor: default; }
+.bt-jump kbd { display: none; }
+.lit .bt-jump kbd { display: block; background: #04202b; color: var(--you); box-shadow: none; }
+.bt-jump.dark { animation: bt-shake .26s; }
+.lit .bt-jump { cursor: pointer; height: 38px; min-width: 150px; font-size: 24px; background: var(--you); color: #04202b; box-shadow: 0 0 0 2px #04121c, 0 0 26px rgba(63, 224, 255, .8); }
+.lit .bt-jump:hover { background: #b4f4ff; }
+.bt-jump.lit { animation: bt-gatelit .6s cubic-bezier(.2, .8, .3, 1); }
+.bt-gate.lit .bt-lamp { animation: bt-chase 1s infinite; }
+.bt-gate.lit .bt-lamp:nth-child(2n) { animation-delay: .2s; }
+.bt-gate.lit .bt-lamp:nth-child(3n) { animation-delay: .4s; }
+
+.bt-under { left: 50%; top: 62px; transform: translateX(-50%); display: grid; justify-items: center; gap: 6px; z-index: 1; }
+.bt-hazard { display: none; align-items: center; gap: 7px; height: 26px; padding: 0 10px; border-radius: 4px; background: rgba(7, 14, 23, .8); font-weight: 700; pointer-events: auto; }
+.bt-hazard.on { display: flex; }
+.bt-hazard svg { width: 16px; height: 16px; }
+.bt-hazard-pips { display: flex; gap: 3px; }
+.bt-hazard-pips i { width: 7px; height: 11px; background: currentColor; border-radius: 1px; }
+.bt-hazard.soon { background: var(--danger); color: #fff; animation: bt-pulse .4s infinite alternate; }
+
+/* Who is about to drop in, and what they carry. White: it comes from the update. */
+.bt-arrivals { display: none; align-items: center; gap: 12px; height: 28px; padding: 0 12px 0 0; border-radius: 4px; background: rgba(240, 245, 252, .97); color: #0c1622; font-weight: 700; white-space: nowrap; overflow: hidden; }
+.bt-arrivals.on { display: flex; animation: bt-mounted .3s; }
+.bt-arrive-in { display: flex; align-items: center; gap: 6px; align-self: stretch; padding: 0 10px; background: #1b2735; color: var(--rival); }
+.bt-arrive-in b { font: 700 18px/1 var(--display); }
+.bt-arrive { display: flex; align-items: center; gap: 9px; }
+.bt-arrive i { display: flex; align-items: center; gap: 3px; font-style: normal; font-weight: 500; }
+.bt-arrive svg { width: 15px; height: 15px; }
+
+.bt-corner { right: 16px; top: 14px; display: flex; align-items: center; gap: 8px; }
+.bt-people { display: flex; align-items: center; gap: 10px; margin-right: 4px; min-height: 40px; padding: 4px 10px; border-radius: 4px; background: rgba(12, 10, 10, .8); color: var(--people); pointer-events: auto; }
+.bt-people-grid { display: grid; gap: 3px; }
+.bt-people-grid i { width: 5px; height: 7px; border-radius: 1px; box-shadow: inset 0 0 0 1px rgba(255, 179, 71, .75); }
+.bt-people-grid .lit { background: var(--people); box-shadow: 0 0 5px rgba(255, 179, 71, .9); }
+.bt-people-text { display: grid; justify-items: end; gap: 3px; font: 700 22px/1 var(--display); }
+.bt-people-text small { font: 500 12px/1 var(--mono); opacity: .8; white-space: nowrap; }
+.bt-round { pointer-events: auto; width: 34px; height: 34px; border-radius: 4px; display: grid; place-items: center; background: rgba(7, 14, 23, .72); color: var(--ink); }
+.bt-round svg { width: 18px; height: 18px; }
+.bt-round:hover { background: var(--ink); color: #0c1622; }
+.bt-round kbd { display: none; }
+.bt-round.off { color: var(--ink-dim); }
+
+/* Is time running? The watch in the corner: stopped it is a pause sign, running it is a sweeping hand. */
+.bt-clock { right: 16px; bottom: 14px; display: flex; align-items: center; gap: 10px; height: 72px; }
+.bt-dial { width: 72px; height: 72px; }
+.bt-dial .face { fill: rgba(6, 13, 21, .84); stroke: rgba(205, 220, 232, .55); stroke-width: 2; }
+.bt-dial .tick { stroke: rgba(205, 220, 232, .6); stroke-width: 2; }
+.bt-dial .stop { fill: var(--ink); }
+.bt-dial .hand, .bt-dial .arc { stroke: var(--you); fill: none; opacity: 0; }
+.bt-dial .hand { stroke-width: 3; stroke-linecap: round; opacity: .35; }
+.bt-dial .arc { stroke-width: 5; }
+.running .bt-dial .face { stroke: var(--you); fill: rgba(5, 40, 54, .9); }
+.running .bt-dial .stop { display: none; }
+.running .bt-dial :is(.hand, .arc) { opacity: 1; }
+.bt-clock-count { display: none; position: absolute; right: 0; bottom: 0; width: 72px; height: 72px; place-items: center; font: 700 26px/1 var(--display); color: #fff; text-shadow: 0 0 4px #04121c, 0 0 4px #04121c; }
+.running .bt-clock-count { display: grid; }
+.bt-clock-word { font-weight: 700; letter-spacing: .06em; color: var(--ink); text-shadow: 0 1px 4px rgba(0, 8, 18, .9); position: absolute; right: 84px; top: 14px; white-space: nowrap; }
+.running .bt-clock-word { color: var(--you); }
+.bt-space { position: absolute; right: 84px; bottom: 11px; display: flex; align-items: center; gap: 6px; opacity: .8; }
+.bt-space svg { width: 15px; height: 15px; }
+.bt-space kbd { padding: 5px 10px 6px; border-radius: 4px; box-shadow: 0 3px 0 #7d8b99; }
+.keyless .bt-space { visibility: hidden; }
+.bt-clock-touch { position: absolute; right: 0; bottom: 0; width: 72px; height: 72px; border-radius: 50%; pointer-events: auto; cursor: pointer; }
+.bt-clock:has(.bt-clock-touch:hover) .face { stroke: var(--ink); fill: rgba(16, 30, 44, .92); }
+/* What waiting would cost, over the clock. */
+.bt-fate { position: absolute; right: 0; bottom: 80px; display: none; align-items: center; gap: 6px; height: 30px; padding: 0 10px; border-radius: 5px; background: rgba(4, 14, 23, .92); box-shadow: 0 0 0 1.5px var(--danger); color: #fff; font: 700 15px/1 var(--mono); white-space: nowrap; }
+.bt-fate.on { display: flex; }
+.bt-fate i { color: var(--danger); }
+.bt-fate svg { width: 18px; height: 18px; }
+.bt-fate .skull, .bt-fate.dead .flame { display: none; }
+.bt-fate.dead { background: var(--danger); box-shadow: 0 0 0 2px #fff, 0 0 26px var(--danger); animation: bt-pulse .3s infinite alternate; }
+.bt-fate.dead .skull { display: block; color: #fff; }
+.bt-fate.dead .skull svg { width: 22px; height: 22px; }
+.deadly .bt-dial .face { stroke: var(--danger); fill: rgba(60, 8, 16, .92); }
+.running .bt-space { opacity: .4; }
+.held .bt-space { opacity: 1; color: var(--you); }
+.held .bt-space kbd { background: var(--you); transform: translateY(3px); box-shadow: none; }
+
+.bt-fuse { left: 16px; width: 212px; height: 56px; display: none; pointer-events: auto; }
+/* What hangs at the end of it. */
+.bt-fuse-end { position: absolute; right: 2px; top: 36px; width: 24px; height: 24px; border-radius: 50%; background: var(--rival); color: #0c1622; box-shadow: 0 0 0 2px #0b1420; z-index: 1; }
+.bt-fuse-end svg { width: 24px; height: 24px; }
+.bt-fuse.on { display: block; }
+.bt-fuse > svg { overflow: visible; width: 212px; height: 56px; }
+.bt-fuse > svg path { fill: none; stroke-linecap: butt; stroke-linejoin: round; }
+.bt-fuse .shade { stroke: #0b1420; stroke-width: 9; }
+.bt-fuse .rope { stroke: var(--rival); stroke-width: 5; }
+.bt-fuse .risk { stroke: var(--danger); stroke-width: 5; animation: bt-blink .35s infinite alternate; }
+.bt-fuse .ash { stroke: rgba(20, 24, 30, .75); stroke-width: 3; stroke-dasharray: 2 4; }
+.bt-fuse .spark path, .bt-fuse .spark circle { fill: #fff; }
+.bt-fuse .spark path { filter: drop-shadow(0 0 5px var(--danger)); }
+.bt-fuse-label { position: absolute; left: 0; top: -6px; font: 700 16px/1 var(--display); letter-spacing: .05em; color: var(--rival); padding: 4px 8px; border-radius: 3px; background: rgba(9, 16, 26, .85); }
+.bt-fuse-label span { font-size: 20px; }
+/* It hangs over the folder already. */
+.bt-fuse.lands .bt-fuse-end { display: none; }
+.bt-fuse.urgent .bt-fuse-label { background: var(--danger); color: #fff; animation: bt-pulse .34s infinite alternate; }
+.bt-fuse.urgent .rope { stroke: var(--danger); }
+
+.bt-term { left: 246px; bottom: 16px; width: 380px; padding-left: 10px; border-left: 2px solid rgba(63, 224, 255, .4); font-size: 13px; line-height: 20px; color: var(--ink); text-shadow: 0 1px 3px #000, 0 0 6px rgba(0, 8, 18, .9); transition: opacity .6s; }
+.bt-term > div { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.bt-term b { color: var(--you); }
+.bt-term-old { opacity: .6; min-height: 20px; }
+.bt-term-next { display: none; color: var(--you); opacity: .85; }
+.bt-term-next::before { content: 'next: '; opacity: .7; }
+.queued .bt-term-next { display: block; }
+.bt-term-line span::after { content: ''; display: inline-block; width: 8px; height: 14px; margin-left: 3px; vertical-align: -2px; background: var(--you); animation: bt-caret 1s steps(2) infinite; }
+.bt-term-key { pointer-events: auto; margin-left: 10px; vertical-align: 1px; opacity: .55; }
+.bt-term-key:hover { opacity: 1; }
+.bt-term-key kbd { display: block; padding: 2px 6px 3px; }
+.bt-term.idle { opacity: .8; }
+.bt-term-entry { display: none; }
+.bt-term.typing { opacity: 1; }
+.bt-term.typing .bt-term-line { display: none; }
+.bt-term.typing .bt-term-entry { display: flex; gap: 8px; align-items: center; height: 28px; padding: 0 10px; margin-left: -10px; border-radius: 4px; background: rgba(4, 14, 23, .94); box-shadow: 0 0 0 1.5px var(--you); pointer-events: auto; }
+.bt-term input { flex: 1; font: 500 14px/1 var(--mono); color: var(--ink); background: none; border: 0; outline: 0; padding: 0; user-select: text; -webkit-user-select: text; }
+.bt-term-entry.bad { animation: bt-shake .26s; }
+
+/* ---------------------------------------------------------------- motion */
+
+@keyframes bt-says { 0% { transform: translateX(-60px); opacity: 0; } 9%, 92% { transform: none; opacity: 1; } 100% { transform: translateX(-20px); opacity: 0; } }
+@keyframes bt-hang { from { transform: translateY(-3px) rotate(-1.2deg); } to { transform: translateY(2px) rotate(-1.2deg); } }
+@keyframes bt-blink { from { opacity: 1; } to { opacity: .45; } }
+@keyframes bt-pulse { from { filter: brightness(1); } to { filter: brightness(1.45); } }
+@keyframes bt-hot { from { box-shadow: 0 0 0 1px rgba(10, 16, 24, .8), 0 0 12px 3px #fff; } to { box-shadow: 0 0 0 1px rgba(10, 16, 24, .8), 0 0 4px 0 #fff; } }
+@keyframes bt-ember { from { filter: brightness(1); } to { filter: brightness(1.3); } }
+@keyframes bt-alive { 0%, 100% { box-shadow: 0 0 6px rgba(63, 224, 255, .45); } 50% { box-shadow: 0 0 20px rgba(63, 224, 255, .95); } }
+@keyframes bt-eyes { 0%, 92%, 100% { transform: scaleY(1); } 95%, 97% { transform: scaleY(.12); } 40%, 52% { transform: translateX(1.4px); } 60%, 70% { transform: translateX(-1.4px); } }
+@keyframes bt-tremble { 0% { transform: translate(.8px, 0); } 50% { transform: translate(-.8px, .6px); } 100% { transform: translate(.8px, 0); } }
+@keyframes bt-caret { 50% { opacity: 0; } }
+@keyframes bt-thunk { 0% { transform: translateY(-5px) scale(1.05); } 40% { transform: translateY(5px) scale(.98, .96); } 100% { transform: none; } }
+@keyframes bt-mounted { 0% { transform: translateY(var(--y, 0px)) scale(1.35); filter: brightness(2.2); } 45% { filter: brightness(1.6); } 100% { filter: none; } }
+@keyframes bt-slammed { 0% { transform: translateY(var(--y, 0px)) scale(2.4); opacity: 0; } 50% { opacity: 1; } }
+@keyframes bt-forged { from { clip-path: inset(0 100% 0 0); filter: brightness(2); } to { clip-path: inset(0 0 0 0); } }
+@keyframes bt-stolen { 0%, 70% { opacity: 0; } 100% { opacity: 1; } }
+@keyframes bt-shake { 0% { transform: translateX(0); } 20% { transform: translateX(-5px); } 45% { transform: translateX(5px); } 70% { transform: translateX(-3px); } 100% { transform: none; } }
+@keyframes bt-quake { 0% { transform: translate(0); } 12% { transform: translate(-9px, 6px) rotate(-1.6deg); } 28% { transform: translate(9px, -5px) rotate(1.4deg); } 46% { transform: translate(-6px, 4px) rotate(-.9deg); } 66% { transform: translate(4px, -2px); } 100% { transform: none; } }
+@keyframes bt-redflash { 0%, 40% { border-color: var(--danger); box-shadow: 0 0 34px 6px var(--danger); } }
+@keyframes bt-wipe { from { clip-path: inset(0 0 0 0); } to { clip-path: inset(0 0 0 100%); } }
+@keyframes bt-pop { from { transform: scale(1); opacity: 1; } to { transform: scale(1.35); opacity: 0; border-width: 1px; } }
+@keyframes bt-shatter { 0% { filter: brightness(2.4); transform: none; } 25% { transform: scale(1.06) rotate(1deg); } 100% { transform: translateY(46px) rotate(-9deg) scale(.8); opacity: 0; filter: brightness(.3); } }
+@keyframes bt-fall { to { transform: translateY(120px) scale(.5); opacity: 0; filter: sepia(1) saturate(4) brightness(1.4); } }
+@keyframes bt-gatelit { 0% { transform: scale(1.3); filter: brightness(2.4); } 100% { transform: none; } }
+@keyframes bt-chase { 0%, 100% { opacity: 1; } 50% { opacity: .35; } }
+
+.bt.opening .bt-win { animation: bt-appear .4s both; }
+@keyframes bt-appear { from { opacity: 0; } }
+
+/* Reduced motion: state stays readable, nothing shakes or flashes. */
+.bt.calm :is(.bt-ghost, .bt-voice, .bt-mark, .bt-jump, .bt-arrivals, .bt-fate, .bt-box, .bt-face, .bt-eyes, .bt-ico, .bt-tile, .bt-cost, .bt-hazard) { animation: none !important; }
+
+/* ---------------------------------------------------------------- small screens
+   Folders are strips of icons with the countdown under each; the one you touch opens with rows for a finger. Nothing on
+   the edges says more than it must. */
+
+.compact .bt-tab { font-size: 13px; }
+.compact .mine .bt-tab { height: 22px; font-size: 13px; }
+.compact .mine :is(.bt-tile, .bt-hollows) { left: 3px; right: 3px; top: 3px; font-size: 13px; }
+.compact .mine .bt-ico { width: 30px; }
+.compact .mine .bt-ico svg { width: 21px; height: 21px; }
+.compact .mine .bt-pips { left: 34px; right: 4px; height: 5px; bottom: 3px; }
+.compact .mine .bt-name em { display: none; }
+.compact .mine .bt-crew { top: 2px; height: 18px; }
+.compact .bt-win.mine.hovered { z-index: 5; }
+.compact .mine .bt-mark { right: -14px; }
+.compact .wide .bt-tile { font-size: 13px; }
+.compact .wide .bt-ico { width: 34px; }
+.compact .wide .bt-ico svg { width: 23px; height: 23px; }
+.compact .wide .bt-pips { left: 40px; height: 6px; bottom: 4px; }
+/* A strip that is about to hurt you says so with its frame, too: the icons are small. */
+.compact .mini[data-theme='white']:not(.wide):has(.hostile.last) .bt-files { border-color: var(--danger); box-shadow: 0 0 9px var(--danger); }
+
+.compact .bt-install-label { left: 8px; top: 11px; font-size: 12px; }
+/* An open folder may lie over the people and the fuse. What is in the hand is still over it. */
+.compact.opened .bt-windows { z-index: 2; }
+.compact :is(.bt-card, .bt-cost, .bt-cargo, .bt-demo, .bt-demo-hand, .bt-demo-ring, .bt-fx) { z-index: 3; }
+.compact .bt-voice { left: 6px; top: 40px; max-width: 46vw; padding: 6px 12px 6px 8px; font-size: 13px; }
+.compact .bt-gate { top: 9px; gap: 7px; }
+.compact .bt-lamps { gap: 4px; }
+.compact .bt-lamp { width: 7px; height: 12px; }
+.compact .bt-jump, .compact .lit .bt-jump { height: 36px; min-width: 88px; padding: 0 10px; }
+.compact .lit .bt-jump { font-size: 21px; }
+.compact .bt-jump kbd { display: none; }
+.compact .bt-under { top: 50px; }
+.compact .bt-arrive i span { display: none; }
+.compact .bt-corner { right: 6px; top: 8px; gap: 6px; }
+.compact .bt-people { min-height: 36px; padding: 4px 8px; margin: 0; }
+.compact .bt-people-grid { display: none; }
+.compact .bt-people-text { font-size: 18px; gap: 1px; }
+.compact .bt-round { width: 36px; height: 36px; }
+.compact .bt-clock { right: 8px; bottom: 8px; height: 60px; }
+.compact :is(.bt-dial, .bt-clock-count, .bt-clock-touch) { width: 60px; height: 60px; }
+.compact :is(.bt-clock-word, .bt-space) { display: none; }
+.compact .bt-fate { bottom: 68px; }
+.compact .bt-term:not(.typing) { display: none; }
+.compact .bt-term { left: 150px; bottom: 8px; width: 330px; }
+.compact .bt-fuse { left: 6px; width: 136px; height: 36px; }
+.compact .bt-fuse > svg { width: 136px; height: 36px; }
+.compact .bt-fuse-label { top: -8px; font-size: 13px; padding: 3px 6px; }
+.compact .bt-fuse-label span { font-size: 15px; }
+.compact .bt-fuse-end { top: 21px; right: 0; width: 20px; height: 20px; }
+.compact .bt-fuse-end svg { width: 20px; height: 20px; }
+.compact .bt-combo-text { font-size: 34px; }

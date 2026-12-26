@@ -1,24 +1,33 @@
 {
   "name": "arrival-protocol",
-  "version": "0.1.0",
+  "version": "2.0.0",
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "vite",
-    "build": "tsc --noEmit && vite build",
-    "preview": "vite preview",
-    "typecheck": "tsc --noEmit",
-    "test": "node tests/unit/run.mjs",
-    "test:e2e": "node tests/e2e/run.mjs",
-    "balance": "node tests/unit/run.mjs --full",
-    "balance:report": "node tests/unit/balance/report.mjs",
-    "screenshots": "npx -p playwright@1.50.0 node scripts/capture-screenshots.mjs"
+    "dev": "vite --config three/vite.config.ts",
+    "dev:one": "vite --config one/vite.config.ts",
+    "build": "npm run typecheck && vite build --config one/vite.config.ts && vite build --config two/vite.config.ts && vite build --config three/vite.config.ts && node scripts/site.mjs",
+    "preview": "vite preview --outDir dist",
+    "typecheck": "tsc --noEmit -p one && tsc --noEmit -p two && tsc --noEmit -p three",
+    "test": "node one/tests/run.mjs && node two/tests/run.mjs && node three/tests/run.mjs",
+    "test:two": "node two/tests/run.mjs",
+    "dev:two": "vite --config two/vite.config.ts",
+    "test:three": "node three/tests/run.mjs"
   },
   "devDependencies": {
     "@types/node": "^25.8.0",
-    "playwright": "1.50.0",
+    "@types/three": "^0.185.4",
     "tsx": "4.19.2",
     "typescript": "^5.6.3",
     "vite": "^6.0.3"
+  },
+  "dependencies": {
+    "@fontsource/b612": "^6.0.0",
+    "@fontsource/b612-mono": "^6.0.0",
+    "@fontsource/chakra-petch": "^6.0.0",
+    "@fontsource/ibm-plex-mono": "^6.0.0",
+    "@fontsource/ibm-plex-sans": "^6.0.0",
+    "@fontsource/jetbrains-mono": "^6.0.0",
+    "three": "^0.185.1"
   }
 }

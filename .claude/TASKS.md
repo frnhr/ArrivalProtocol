@@ -36,6 +36,9 @@ If a task has multiple direct dependencies, list all number, CSV list. Include o
 When finalizing a task, always update dependencies as appropriate (remove the task that 's being finalized form dependencies in other tasks)
 
 
+> Tasks 100 to 900 belong to the first version of the game (last commit `3bc92f8`), which was replaced in December 2026.
+> The ones still open (600 to 900) describe parts that no longer exist. Number new tasks from 1000.
+
 ## 100. Add Activate and Deactivate file system tools ✅
 
 ## 200. File move tool should work across free space chunks ✅

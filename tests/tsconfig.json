@@ -1,8 +1,0 @@
-{
-  // Strict tsc over every headless test entry and the harnesses they import (tsx only strips types).
-  // tests/unit/run.mjs runs it beside the suites as `tsc-tests`.
-  "extends": "../tsconfig.json",
-  "compilerOptions": { "baseUrl": "..", "types": ["node"], "noEmit": true },
-  "include": ["../src", "./unit/**/*.test.ts"],
-  "exclude": ["./.out"]
-}

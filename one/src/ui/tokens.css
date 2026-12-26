@@ -1,0 +1,13 @@
+/* The colour law (DESIGN.md): cyan you, amber people, white the update, red about to hurt. */
+:root {
+  --you: #3fe0ff; --people: #ffb347; --rival: #f4f8ff; --danger: #ff3b4e;
+  --ink: #dfe9f2; --ink-dim: #8fa3b5; --glass: rgba(8, 14, 24, 0.78); --glass-strong: rgba(6, 10, 18, 0.92);
+  --line: rgba(160, 190, 215, 0.28); --line-strong: rgba(190, 215, 235, 0.6);
+  --mono: 'JetBrains Mono', ui-monospace, Menlo, Consolas, monospace; --display: 'Chakra Petch', 'JetBrains Mono', sans-serif;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; overflow: hidden; background: #04070d; color: var(--ink); font-family: var(--mono); font-size: 14px; -webkit-font-smoothing: antialiased; user-select: none; -webkit-user-select: none; touch-action: none; }
+#app { position: fixed; inset: 0; }
+button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; }
+
+.screens > * { pointer-events: auto; }

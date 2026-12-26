@@ -1,0 +1,68 @@
+.k {
+  color: var(--ink);
+  font: 400 var(--t-m)/1.35 var(--mono);
+  font-feature-settings: 'calt' 0, 'liga' 0;
+  font-variant-numeric: tabular-nums;
+  -webkit-font-smoothing: antialiased;
+}
+.k *, .k *::before, .k *::after { box-sizing: border-box; }
+:where(.k) button { font: inherit; color: inherit; background: none; border: 0; padding: 0; margin: 0; text-align: left; border-radius: 0; }
+:where(.k button:not(:disabled)) { cursor: pointer; }
+.k :focus { outline: none; }
+.k :focus-visible { outline: 1px solid var(--ink); outline-offset: 1px; }
+
+.k-pane { background: var(--pane); border: 1px solid var(--rule); }
+.k-dim { color: var(--dim); }
+.k-say { font-family: var(--sans); font-size: var(--t-l); letter-spacing: 0; }
+.k-key {
+  display: inline-block; min-width: 17px; height: 17px; padding: 0 4px; border: 1px solid var(--rule-2);
+  font-size: 12px; line-height: 15px; text-align: center; color: var(--ink-2);
+}
+.k .k-btn { border: 1px solid var(--rule-2); padding: 6px 10px; }
+.k .k-btn:hover:not(:disabled) { background: var(--lift); border-color: var(--ink); }
+.k .k-btn:disabled { color: var(--dim); border-color: var(--rule); border-style: dashed; }
+.k .k-btn.is-set { border-color: var(--amber); color: var(--amber); background: var(--amber-wash); }
+
+.k-glyph { width: 14px; height: 14px; flex: none; fill: none; stroke: currentColor; stroke-width: 1; }
+
+.k-folder { position: relative; background: var(--pane); border: 1px solid var(--rule); }
+.k-folder-head { display: flex; align-items: baseline; gap: 8px; padding: 6px 8px 5px; border-bottom: 1px solid var(--rule); }
+.k-folder-name { font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.k-folder-kind { margin-left: auto; color: var(--dim); font-size: var(--t-s); white-space: nowrap; }
+.k-folder-line { padding: 3px 8px; font: 400 13px/1.35 var(--sans); color: var(--ink-2); border-top: 1px solid var(--rule); }
+.k-folder-line.is-harm { color: var(--red-ink); }
+.k-folder-line.is-change { color: var(--amber); }
+
+.k-row {
+  position: relative; display: flex; align-items: center; gap: 7px; width: 100%; height: 21px; padding: 0 8px 0 9px;
+  white-space: nowrap; touch-action: none; user-select: none;
+}
+.k .k-row[data-file] { cursor: grab; }
+.k .k-row[data-file]:hover { background: var(--lift); }
+.k .k-row.is-still { cursor: default; color: var(--ink-2); }
+.k .k-row.is-still .k-glyph { opacity: .6; }
+.k-row-end { margin-left: auto; font-size: var(--t-s); color: var(--dim); overflow: hidden; text-overflow: ellipsis; }
+.k-row.is-top .k-row-end { color: var(--ink-2); }
+.k-row.is-free { color: var(--dim); height: 21px; }
+.k-row.is-free::before { content: ''; width: 14px; border-top: 1px dashed var(--rule-2); }
+.k-row.is-lost { background: var(--red-wash); box-shadow: inset 3px 0 0 var(--red); }
+.k-row.is-lost .k-row-name { text-decoration: line-through; text-decoration-color: var(--red-ink); }
+.k-row.is-lost .k-row-end { color: var(--red-ink); }
+.k-row.is-kept .k-row-end { color: var(--amber); }
+.k-row.is-in { background: var(--amber-wash); box-shadow: inset 3px 0 0 var(--amber); color: var(--amber); }
+.k-row.is-in .k-row-end { color: var(--amber); }
+.k-row.is-out { color: var(--dim); }
+.k-row.is-out .k-row-name { text-decoration: line-through; }
+.k-row.is-out .k-row-end { color: var(--amber); }
+.k-row.is-held { outline: 1px dashed var(--amber); outline-offset: -1px; }
+
+.k-folder.is-legal { border-color: var(--rule-2); }
+.k-folder.is-legal .k-folder-head { box-shadow: inset 0 2px 0 var(--ink-2); }
+.k-folder.is-over { border-color: var(--amber); }
+.k-folder.is-over .k-folder-head { box-shadow: inset 0 2px 0 var(--amber); }
+.k-folder.is-barred { border-style: dashed; }
+.k-folder.is-barred > :not(.k-folder-bar) { opacity: .42; }
+.k-folder-bar {
+  position: absolute; left: 0; right: 0; top: 29px; height: 23px; padding: 0 8px; font: 400 13px/22px var(--sans); color: var(--ink);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; background: var(--pane-2); border-bottom: 1px dashed var(--rule-2);
+}

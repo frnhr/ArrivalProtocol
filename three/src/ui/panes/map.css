@@ -1,0 +1,17 @@
+.map { position: relative; width: 100%; height: 100%; min-height: 0; overflow: hidden; display: flex; flex-direction: column; background: #03060c; }
+.map-sky { position: relative; flex: 1; min-height: 0; overflow: hidden; }
+.map-sky canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+.map-dock { flex: none; height: calc(154px * var(--scale)); border-top: 1px solid var(--line); background: var(--pane); display: grid; grid-template: 1fr calc(37px * var(--scale)) / minmax(210px, 0.8fr) 1.25fr; }
+.map-card { padding: 7px 10px 0; border-right: 1px solid var(--line); overflow: hidden; }
+.map-card .who { display: flex; gap: 8px; align-items: baseline; white-space: nowrap; overflow: hidden; } .map-card .who b { font-size: calc(14px * var(--scale)); color: var(--white); font-weight: 700; }
+.map-card .sub { font-size: calc(11px * var(--scale)); color: var(--dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin: 0 0 4px; }
+.map-facts { display: grid; grid-template-columns: max-content 1fr; column-gap: 12px; font-size: calc(11px * var(--scale)); line-height: 1.42; } .map-facts > :nth-child(odd) { color: var(--dim); } .map-facts > :nth-child(even) { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.map-way { padding: 7px 10px 0; overflow: hidden; }
+.map-sums { display: flex; justify-content: space-between; gap: 6px; max-width: calc(430px * var(--scale)); } .map-sum { white-space: nowrap; } .map-sum i { display: block; font-style: normal; color: var(--dim); font-size: calc(10px * var(--scale)); } .map-sum b { font-weight: 400; font-size: calc(17px * var(--scale)); line-height: 1.2; color: var(--white); }
+.map-hops { display: flex; gap: 2px; margin-top: 8px; height: calc(34px * var(--scale)); }
+.map-hop { flex: 1; min-width: 0; padding-right: 5px; border-top: 3px solid var(--act); padding-top: 3px; font-size: calc(10.5px * var(--scale)); line-height: 1.25; overflow: hidden; white-space: nowrap; color: var(--dim); } .map-hop span { display: block; overflow: hidden; text-overflow: ellipsis; } .map-hop b { font-weight: 400; color: var(--text); }
+.map-hop.wait { border-top-color: var(--line2); } .map-hop.soon { border-top-color: var(--warn); } .map-hop.soon b { color: var(--warn); } .map-hop.bad { border-top: 3px dashed var(--warn); } .map-hop.bad b { color: var(--warn); }
+.map-ask { color: var(--dim); font-size: calc(11.5px * var(--scale)); line-height: 1.5; margin-top: 5px; }
+.map-keys { grid-column: 1 / -1; border-top: 1px solid var(--line); display: flex; gap: 6px; align-items: center; padding: 0 8px; } .map-keys .grow { flex: 1; } .map-keys .btn.go { min-width: calc(120px * var(--scale)); } .map-keys .say { color: var(--dim); font-size: calc(11px * var(--scale)); line-height: 1.25; overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; padding: 0 6px; } .map.small .say { -webkit-line-clamp: 1; }
+.map.small .map-dock { height: calc(29px * var(--scale)); display: block; } .map.small .map-card, .map.small .map-way { display: none; } .map.small .map-keys { border: 0; height: 100%; padding: 0 4px; } .map.small .map-keys .extra { display: none; } .map.small .btn { height: calc(21px * var(--scale)); padding: 1px 9px; } .map.small .btn.go { min-width: 0; }
+.map.small.linked .map-dock { position: absolute; left: 0; right: 0; bottom: 0; height: calc(24px * var(--scale)); border: 0; background: linear-gradient(#03060c00, #03060ccc); pointer-events: none; }
