@@ -1,30 +1,26 @@
 import { FILES, HULLS } from '../../sim/files';
 import { rearrange, sendAhead, type Run, type Ship } from '../../sim/run';
 import type { FileKind } from '../../sim/types';
-import { icon } from '../icons';
-import { hullSvg } from './hulls';
-import { el, peopleTag, svg, type Screen } from './kit';
+import { fileKey, ShipPicture } from './files';
+import { el, folder, peopleTag, type Screen } from './kit';
 
 export type TileClass = 'you' | 'update' | 'part' | 'program' | 'tool';
 export const tileClass = (kind: FileKind): TileClass => (kind === 'you' || kind === 'update' ? kind : FILES[kind].cls as TileClass);
-
-/** A file as a chunky key. */
-export function tile(kind: FileKind, tag: 'button' | 'span' = 'span'): HTMLElement {
-  const name = FILES[kind].name;
-  const dot = name.lastIndexOf('.');
-  const e = el(tag, `tile tile-${tileClass(kind)}`, svg(icon(kind), 'tile-icon'), el('span', 'tile-name', kind === 'update' ? 'update' : name.slice(0, dot)));
-  e.title = `${name} - ${FILES[kind].blurb}`;
-  return e;
-}
 
 export interface FleetHooks {
   /** Something moved: whatever depends on the fleet is stale. */
   changed(): void;
   /** A follower left for Arrival from this place on screen. */
   sent(from: DOMRect, ship: Ship): void;
+  /** ... and was called back in time. */
+  back(ship: Ship): void;
 }
 
 interface Held { ship: number; index: number }
+
+/** A ship sent ahead a moment ago: its place in the dock stays, so that a slip of the hand costs nothing. */
+interface Gone { ship: Ship; at: number; root: HTMLElement; undo: HTMLButtonElement }
+const UNDO = 5;                                      // seconds
 
 /**
  * Your convoy as folder windows. A ship flies right, so its nose (the file that burns first) is the rightmost tile.
@@ -32,10 +28,12 @@ interface Held { ship: number; index: number }
  */
 export class FleetEditor {
   readonly root = el('div', 'fleet');
-  private readonly windows = new WeakMap<Ship, HTMLElement>();
+  private readonly windows = new WeakMap<Ship, { root: HTMLElement; picture: ShipPicture }>();
+  private gone: Gone[] = [];
   private held: Held | null = null;                 // keyboard carry
 
-  constructor(private readonly screen: Screen, private readonly run: Run, private readonly hooks: FleetHooks) {
+  /** `aside` stands to the left of the ships: the choice of hulls before the first jump. */
+  constructor(private readonly screen: Screen, private readonly run: Run, private readonly hooks: FleetHooks, private readonly aside: HTMLElement | null = null) {
     this.render();
     screen.listen(window, 'resize', () => this.render());
   }
@@ -67,51 +65,84 @@ export class FleetEditor {
 
   render(): void {
     const { run } = this;
-    const before = new Map([...this.root.querySelectorAll<HTMLElement>('.folder')].map((w) => [w, w.getBoundingClientRect()]));
+    const before = new Map([...this.root.querySelectorAll<HTMLElement>('.dock-ship')].map((w) => [w, w.getBoundingClientRect()]));
     const slots = run.fleet.reduce((n, s) => n + HULLS[s.hull].slots, 0);
-    const room = Math.min(window.innerWidth - 40, 1400) - run.fleet.length * 42;
-    this.root.style.setProperty('--tile', `${Math.max(34, Math.min(64, Math.floor(room / slots) - 5))}px`);
-    this.root.classList.toggle('tight', room / slots < 60);
-    this.root.replaceChildren(...run.fleet.map((ship, i) => this.folder(ship, i)));
+    const room = Math.min(window.innerWidth - 40, 1400) - run.fleet.length * 34 - this.gone.length * 190 - (this.aside?.offsetWidth ?? 0);
+    this.root.style.setProperty('--key', `${Math.max(34, Math.min(64, Math.floor(room / slots) - 4))}px`);
+    this.root.classList.toggle('tight', room / slots < 56);
+    const dock = run.fleet.map((ship, i) => this.folder(ship, i));
+    for (const g of this.gone) dock.splice(Math.min(g.at, dock.length), 0, g.root);
+    this.root.replaceChildren(...(this.aside ? [this.aside] : []), ...dock);
     for (const ship of run.fleet) {
-      const w = this.windows.get(ship), old = w && before.get(w);
+      const w = this.windows.get(ship)?.root, old = w && before.get(w);
       if (!w || !old || this.screen.reduced) continue;
       const now = w.getBoundingClientRect();
       if (Math.abs(old.x - now.x) > 2) w.animate([{ transform: `translateX(${old.x - now.x}px)` }, { transform: 'none' }], { duration: 320, easing: 'cubic-bezier(.2,.8,.2,1)' });
     }
-    if (this.held) this.root.querySelector<HTMLElement>('.tile.held')?.focus();
+    if (this.held) this.root.querySelector<HTMLElement>('.fkey.held')?.focus();
   }
 
   private folder(ship: Ship, i: number): HTMLElement {
-    let w = this.windows.get(ship);
-    if (!w) { w = el('div'); this.windows.set(ship, w); }
-    const mine = i === 0;
-    w.className = `win folder ${mine ? 'mine' : 'freed'}`;
-    const slots = HULLS[ship.hull].slots;
-    const bar = el('header', 'win-bar', el('span', 'win-title', `${ship.name.toLowerCase()}/`), el('span', 'slots', `${ship.files.length}/${slots}`));
-    if (ship.crew > 0 || !mine) bar.append(peopleTag(ship.crew));
+    let kept = this.windows.get(ship);
+    if (!kept) { kept = { root: el('div'), picture: new ShipPicture('dock-pic', this.screen.opts.portrait) }; this.windows.set(ship, kept); }
+    const { root, picture } = kept, mine = i === 0, slots = HULLS[ship.hull].slots;
+    const extra: HTMLElement[] = [];
+    if (ship.crew > 0) extra.push(peopleTag(ship.crew));
     if (!mine) {
-      const send = this.screen.button('Send ahead', 'send', () => {
-        const from = w.getBoundingClientRect();
-        if (!sendAhead(this.run, i)) throw new Error('only a follower can be sent ahead');
-        this.screen.sound('snap');
-        this.render();
-        this.hooks.sent(from, ship);
-        this.hooks.changed();
-      });
-      send.title = `${ship.crew} people safe. Its files go with them.`;
-      bar.append(send);
+      const send = this.screen.button('Send ahead', 'send', () => this.send(ship, i, root, document.activeElement === send));
+      send.dataset.tip = ship.crew ? `${ship.crew} people safe at Arrival` : 'Straight to Arrival';
+      if (ship.files.length) send.dataset.text = 'Its files go with it.';
+      extra.push(send);
     }
+    const w = folder(ship.name, mine ? 'mine' : 'freed', 'dock-ship', extra);
     const strip = el('div', 'strip');
     strip.dataset.ship = String(i);
     ship.files.forEach((kind, index) => strip.append(this.tileAt(kind, { ship: i, index })));
     for (let n = ship.files.length; n < slots; n++) strip.append(el('i', 'slot'));
-    w.replaceChildren(svg(hullSvg(ship.hull, mine ? 'mine' : 'freed'), 'folder-hull'), bar, strip);
-    return w;
+    w.body.append(strip);
+    root.className = w.root.className;
+    root.dataset.theme = w.root.dataset.theme;
+    root.replaceChildren(picture.show(ship.hull, ship.files, mine ? 'mine' : 'freed').root, w.bar, w.body);
+    return root;
+  }
+
+  private send(ship: Ship, at: number, root: HTMLElement, byKey: boolean): void {
+    const from = root.getBoundingClientRect();
+    if (!sendAhead(this.run, at)) throw new Error('only a follower can be sent ahead');
+    this.held = null;
+    this.screen.sound('snap');
+    if (ship.files.length) {
+      const undo = this.screen.button('Undo', 'primary', () => this.callBack(g));
+      const bar = el('i');
+      const ghost = folder(ship.name, 'freed', 'dock-gone');
+      ghost.body.append(undo, el('div', 'gone-bar', bar));
+      const g: Gone = { ship, at, root: ghost.root, undo };
+      this.gone.push(g);
+      void this.screen.time.tween(UNDO, (t) => { bar.style.scale = `${1 - t} 1`; }).then(() => {
+        if (!this.gone.includes(g)) return;
+        this.gone = this.gone.filter((q) => q !== g);
+        this.render();
+      });
+      this.render();
+      if (byKey) undo.focus({ preventScroll: true });
+    } else this.render();
+    this.hooks.sent(from, ship);
+    this.hooks.changed();
+  }
+
+  private callBack(g: Gone): void {
+    this.gone = this.gone.filter((q) => q !== g);
+    this.run.safe -= g.ship.crew;
+    this.run.fleet = [...this.run.fleet.slice(0, g.at), g.ship, ...this.run.fleet.slice(g.at)];
+    this.held = null;
+    this.screen.sound('drop');
+    this.render();
+    this.hooks.back(g.ship);
+    this.hooks.changed();
   }
 
   private tileAt(kind: FileKind, at: Held): HTMLElement {
-    const t = tile(kind, 'button') as HTMLButtonElement;
+    const t = fileKey(kind, 'button') as HTMLButtonElement;
     t.type = 'button';
     if (at.index === 0) t.classList.add('nose');
     if (this.held?.ship === at.ship && this.held.index === at.index) t.classList.add('held');
@@ -141,18 +172,20 @@ export class FleetEditor {
     let to: Held | null = null;
     let started = false;
     const place = (e: PointerEvent): void => { ghost.style.translate = `${e.clientX - box.width / 2}px ${e.clientY - box.height / 2}px`; };
-    const tilesOf = (s: HTMLElement): HTMLElement[] => [...s.querySelectorAll<HTMLElement>('.tile')].filter((t) => t !== source);
+    const tilesOf = (s: HTMLElement): HTMLElement[] => [...s.querySelectorAll<HTMLElement>('.fkey')].filter((t) => t !== source);
 
     const onMove = (e: PointerEvent): void => {
       if (!started) {
         if (Math.hypot(e.clientX - down.clientX, e.clientY - down.clientY) < 4) return;
         started = true;
+        ghost.dataset.theme = source.closest<HTMLElement>('.fw')!.dataset.theme;
         this.screen.root.append(ghost);
+        this.screen.root.classList.add('holding');
         source.classList.add('lifted');
         this.screen.sound('pick');
       }
       place(e);
-      const strip = strips.find((s) => { const r = s.closest('.folder')!.getBoundingClientRect(); return e.clientX > r.x && e.clientX < r.right && e.clientY > r.y - 30 && e.clientY < r.bottom + 20; });
+      const strip = strips.find((s) => { const r = s.closest('.dock-ship')!.getBoundingClientRect(); return e.clientX > r.x && e.clientX < r.right && e.clientY > r.y - 30 && e.clientY < r.bottom + 20; });
       const ship = strip ? Number(strip.dataset.ship) : -1;
       const others = strip ? tilesOf(strip) : [];
       const index = others.filter((t) => { const r = t.getBoundingClientRect(); return r.x + r.width / 2 > e.clientX; }).length;
@@ -172,6 +205,7 @@ export class FleetEditor {
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', onUp);
       window.removeEventListener('pointercancel', finish);
+      this.screen.root.classList.remove('holding');
       ghost.remove(); gap.remove();
       this.render();
     };
@@ -187,7 +221,7 @@ export class FleetEditor {
 
   /** Change the strips and let every tile slide to its new place. */
   private glide(strips: HTMLElement[], change: () => void): void {
-    const tiles = strips.flatMap((s) => [...s.querySelectorAll<HTMLElement>('.tile')]);
+    const tiles = strips.flatMap((s) => [...s.querySelectorAll<HTMLElement>('.fkey')]);
     const old = tiles.map((t) => t.getBoundingClientRect().x);
     change();
     if (this.screen.reduced) return;

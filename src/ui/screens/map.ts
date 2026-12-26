@@ -1,10 +1,12 @@
-import { choices, frontCol, nodeById, people, REGION_OF, type MapNode, type Run, type Ship } from '../../sim/run';
+import { choices, frontCol, nodeById, openNode, overrun, people, REGION_OF, type MapNode, type Run, type Ship } from '../../sim/run';
 import { ease } from './clock';
+import { ShipPicture, tips } from './files';
 import { FleetEditor } from './fleet';
 import { hullAspect, hullSvg } from './hulls';
-import { el, peopleTag, Screen, svg, type ScreenOpts } from './kit';
-import { badge, farLabel, KIND_BADGE, manifest } from './manifest';
+import { count, el, peopleTag, Screen, svg, type ScreenOpts } from './kit';
+import { badge, farLabel, KIND_BADGE, kindWords, manifest } from './manifest';
 import { Scout } from './scout';
+import { StartPicker } from './starts';
 import { laneAt, layout, paintPlanet, paintSky, route, TINTS, WhiteField, type Chart, type Spot } from './starmap';
 
 export interface MapOpts extends ScreenOpts {
@@ -21,8 +23,15 @@ export interface MapOpts extends ScreenOpts {
   onMute?: () => boolean;            // toggles and returns whether it is muted now
 }
 
-const DOCK = 208;                                    // px the fleet keeps at the bottom
+const DOCK = 222;                                    // px the fleet keeps at the bottom
 const CYAN = '#3fe0ff';
+const LINGER = 0.28;                                 // seconds a window waits for the pointer to come over from its system
+
+/** "2026-12-25" as "25 Dec". */
+const dayOf = (date: string): string => new Date(`${date}T00:00:00Z`).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' });
+
+/** The white front at another moment of this run, in columns. */
+const frontAt = (run: Run, install: number): number => frontCol({ ...run, install });
 
 /** Sky and planets take a quarter of a second to paint and a run opens the map a dozen times. */
 let painted: { key: string; sky: HTMLCanvasElement; planets: HTMLCanvasElement[] } | null = null;
@@ -60,6 +69,9 @@ class StarChart {
   private readonly safeTag = peopleTag(0);
   private readonly ship = el('div', 'map-ship');
   private readonly frontTag = el('div', 'front-tag');
+  private readonly starts: StartPicker | null = null;
+  private readonly away = new Set<Ship>();           // sent ahead and still on the way there
+  private readonly bosses = new Map<number, ShipPicture>();
 
   private chart!: Chart;
   private lanes!: CanvasRenderingContext2D;
@@ -69,6 +81,7 @@ class StarChart {
 
   private front: number;                             // drawn position of the white front, in columns
   private hover: MapNode | null = null;
+  private letGoAt = Infinity;                        // when the hovered system is forgotten, on this screen's clock
   private selected: MapNode | null = null;
   private shown: MapNode | null = null;              // whose route and manifest are up
   private window: HTMLElement | null = null;
@@ -77,6 +90,7 @@ class StarChart {
   private shipAt = 0;                                // 0..1 along the lane being flown
   private shipTo: MapNode | null = null;
   private busy = false;
+  private readonly end: number;                      // the front at 100%
   private drawnFront = NaN;
   private nextBoil = 0;
   private clock = 0;
@@ -87,25 +101,45 @@ class StarChart {
     this.screen = new Screen(host, 'map', opts);
     this.open = choices(run);
     const to = frontCol(run);
-    this.front = opts.installBefore === undefined ? to : to - ((run.install - opts.installBefore) / 100) * 13;
+    this.end = frontAt(run, 100);
+    this.front = opts.installBefore === undefined ? to : frontAt(run, opts.installBefore);
     this.scout = new Scout(run, () => this.refreshManifest());
 
     const menu = this.screen.button('Menu', 'menu', () => { void this.menu(); });
     menu.append(el('kbd', '', 'Esc'));
-    this.peopleNow.querySelector('b')!.textContent = people(run).toLocaleString('en-US');
-    this.safeTag.querySelector('b')!.textContent = run.safe.toLocaleString('en-US');
-    const top = el('header', 'chart-top', el('span', 'version', run.version), this.peopleNow, menu);
+    this.peopleNow.querySelector('b')!.textContent = count(people(run));
+    this.safeTag.querySelector('b')!.textContent = count(run.safe);
+    const top = el('header', 'chart-top', el('span', 'version', run.version),
+      ...(run.daily ? [el('span', 'daily', `daily ${dayOf(run.daily)}`)] : []), this.peopleNow, el('span', 'gap'),
+      ...(opts.onMute ? [this.screen.speaker(opts.muted ?? false, opts.onMute)] : []), menu);
+    if (run.at === null && opts.starts && opts.starts.owned.length + opts.starts.locked > 1) {
+      this.starts = new StartPicker(this.screen, run, opts.starts, (id) => {
+        opts.onStart?.(id);
+        this.fleet.render();
+        this.fleetChanged();
+      });
+    }
     this.fleet = new FleetEditor(this.screen, run, {
-      changed: () => { this.scout.look(this.open); this.drawShip(); this.refreshManifest(); opts.onFleetChange?.(); },
+      changed: () => this.fleetChanged(),
       sent: (from, ship) => { void this.flyAhead(from, ship); },
-    });
+      back: (ship) => { this.away.delete(ship); this.safeTag.querySelector('b')!.textContent = count(run.safe); },
+    }, this.starts?.root ?? null);
     this.screen.root.append(this.area, top, this.fleet.root);
+    tips(this.screen);
     this.build();
     this.screen.listen(window, 'resize', () => this.build());
     this.screen.onKey = (e) => this.key(e);
     this.scout.look(this.open);
     this.screen.time.frame((dt) => this.frame(dt));
+    // One way on is no choice: its report is open and the first press goes there.
+    if (this.open.length === 1) this.select(this.open[0]!);
     void this.intro(to);
+  }
+
+  private fleetChanged(): void {
+    this.scout.look(this.open);
+    this.drawShip();
+    this.opts.onFleetChange?.();
   }
 
   // --- building ----------------------------------------------------------------------------------------------------
@@ -148,16 +182,32 @@ class StarChart {
     b.style.setProperty('--r', `${s.r}px`);
     b.style.setProperty('--col', String(n.col));
     b.tabIndex = open ? 0 : -1;
-    b.setAttribute('aria-label', n.name);
+    b.setAttribute('aria-label', [n.name, kindWords(n.spec)].filter(Boolean).join(', '));
     const sign = KIND_BADGE[kind];
     b.append(planet, el('span', 'node-name', n.name));
     if (sign && kind !== 'boss' && kind !== 'entry') b.append(svg(`<svg viewBox="0 0 16 16" aria-hidden="true">${sign.glyph}</svg>`, `sign sign-${kind}`));
-    if (n.spec.boss && !this.run.visited.includes(n.id)) b.append(svg(hullSvg(n.spec.boss, 'rival', 'left'), 'node-boss'));
-    if (kind === 'entry') b.append(badge('entry')!);
-    b.addEventListener('pointerenter', () => { this.hover = n; this.settleFocus(); });
-    b.addEventListener('pointerleave', () => { if (this.hover === n) { this.hover = null; this.settleFocus(); } });
-    if (open) b.addEventListener('click', () => { if (this.selected === n) void this.go(n); else this.select(n); });
+    if (n.spec.boss && !this.run.visited.includes(n.id)) b.append(this.boss(n).root);
+    if (kind === 'entry') b.append(badge(n.spec)!);
+    b.addEventListener('pointerenter', () => { this.hover = n; this.letGoAt = Infinity; this.settleFocus(); });
+    b.addEventListener('pointerleave', () => { if (this.hover === n) this.letGoAt = this.clock + LINGER; });
+    if (open) {
+      b.addEventListener('click', () => { if (this.selected === n) void this.go(n); else this.select(n); });
+      // Walking there with Tab selects. (A mouse press focuses too, but its click is still to come.)
+      b.addEventListener('focus', () => { if (b.matches(':focus-visible') && this.selected !== n) { this.hover = null; this.select(n); } });
+    }
     return b;
+  }
+
+  private boss(n: MapNode): ShipPicture {
+    let p = this.bosses.get(n.id);
+    if (!p) {
+      const hull = n.spec.boss!;
+      const body = openNode(this.run, n).bodies.find((b) => b.hull === hull);     // bosses are dealt as they are: no search, no wait
+      if (!body) throw new Error(`no ${hull} at ${n.name}`);
+      p = new ShipPicture('boss-ship', this.opts.portrait).show(hull, body.files.map((f) => f.kind), 'white');
+      this.bosses.set(n.id, p);
+    }
+    return p;
   }
 
   private tracePath(path: Path2D, a: Spot, b: Spot): void {
@@ -198,6 +248,8 @@ class StarChart {
     this.selected = n;
     this.screen.sound('click');
     this.nodes.forEach((b, i) => b.classList.toggle('selected', i === n.id));
+    // The keyboard goes where the choice is, so Enter can never mean another system than the one that is lit.
+    this.nodes[n.id]!.focus({ preventScroll: true });
     this.settleFocus();
   }
 
@@ -215,15 +267,23 @@ class StarChart {
     this.routeAt = 0;
     if (!n) return;
     this.screen.sound(this.open.includes(n) ? 'snap' : 'hover');
-    const w = this.open.includes(n) ? manifest(n, this.scout.report(n), n.col <= this.front) : farLabel(n);
+    const w = this.open.includes(n) ? this.report(n) : farLabel(n);
     this.window = w;
     this.area.append(w);
     this.placeWindow(n, w);
   }
 
+  private report(n: MapNode): HTMLElement {
+    const w = manifest(n, this.scout.report(n), overrun(this.run, n));
+    // Coming over to read a file keeps the window up.
+    w.addEventListener('pointerenter', () => { this.letGoAt = Infinity; });
+    w.addEventListener('pointerleave', () => { if (this.hover) this.letGoAt = this.clock + LINGER; });
+    return w;
+  }
+
   private refreshManifest(): void {
     if (!this.shown || !this.window || !this.open.includes(this.shown)) return;
-    const w = manifest(this.shown, this.scout.report(this.shown), this.shown.col <= this.front);
+    const w = this.report(this.shown);
     w.classList.add('steady');
     this.window.replaceWith(w);
     this.window = w;
@@ -233,8 +293,9 @@ class StarChart {
   /** Beside the system, on the side with room, never over the dock. */
   private placeWindow(n: MapNode, w: HTMLElement): void {
     const s = this.chart.spots[n.id]!;
-    const right = s.x + s.r + 54 + w.offsetWidth < this.chart.w - 16;
-    const x = right ? s.x + s.r + 54 : s.x - s.r - 54 - w.offsetWidth;
+    const gap = s.r + 54, room = this.chart.w - w.offsetWidth - 10;
+    const right = s.x + gap < room || s.x < this.chart.w / 2;
+    const x = right ? Math.min(room, s.x + gap) : Math.max(10, s.x - gap - w.offsetWidth);
     const y = Math.max(112, Math.min(this.chart.h - DOCK - w.offsetHeight - 6, s.y - w.offsetHeight * 0.4));
     w.style.left = `${Math.round(x)}px`; w.style.top = `${Math.round(y)}px`;
     w.dataset.side = right ? 'right' : 'left';
@@ -242,12 +303,18 @@ class StarChart {
 
   private key(e: KeyboardEvent): boolean {
     if (this.busy) return true;
+    if (e.repeat) return e.key !== 'Tab';
     if (this.fleet.key(e)) return true;
     if (e.key === 'Escape') { void this.menu(); return true; }
-    if (this.fleet.root.contains(document.activeElement)) return false;
-    const step = e.key === 'ArrowDown' || e.key === 'ArrowRight' ? 1 : e.key === 'ArrowUp' || e.key === 'ArrowLeft' ? -1 : 0;
+    const on = document.activeElement;
     const confirm = e.key === 'Enter' || e.key === ' ';
+    // A focused button is what Enter presses: the lit system, the menu, a file, a hull.
+    if (confirm && on instanceof HTMLButtonElement && this.screen.root.contains(on)) return false;
+    if (this.fleet.root.contains(on)) return false;
     if (confirm && this.selected) { void this.go(this.selected); return true; }
+    const across = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0;
+    if (across && this.starts) { this.starts.step(across); return true; }
+    const step = e.key === 'ArrowDown' ? 1 : e.key === 'ArrowUp' ? -1 : across;
     if (!step && !confirm) return false;
     const list = [...this.open].sort((a, b) => a.row - b.row);
     const at = this.selected ? list.indexOf(this.selected) : step > 0 ? -1 : 0;
@@ -343,6 +410,7 @@ class StarChart {
   private async flyAhead(from: DOMRect, ship: Ship): Promise<void> {
     const home = this.chart.spots[this.run.nodes.length - 1]!;
     const e = svg(hullSvg(ship.hull, 'freed'), 'sent-ship');
+    this.away.add(ship);
     this.area.append(e);
     const a: Spot = { x: from.x + from.width / 2, y: from.y, r: 0 };
     await this.screen.time.tween(this.screen.reduced ? 0.05 : 1.1, (t) => {
@@ -351,12 +419,17 @@ class StarChart {
       e.style.transform = `translate(${x}px, ${y}px) scale(${1 - k * 0.75})`;
     });
     e.remove();
-    await this.screen.roll(this.safeTag.querySelector('b')!, this.run.safe - ship.crew, this.run.safe, 0.5);
+    if (!this.away.has(ship)) return;                // called back on the way
+    const tag = this.safeTag.querySelector('b')!;
+    await this.screen.roll(tag, this.run.safe - ship.crew, this.run.safe, 0.5);
+    tag.textContent = count(this.run.safe);          // it may have been called back while the number ran
+    this.away.delete(ship);
   }
 
   private frame(dt: number): void {
     this.clock += dt;
-    const frontX = this.chart.colX(this.front) + 26;
+    if (this.clock > this.letGoAt) { this.letGoAt = Infinity; this.hover = null; this.settleFocus(); }
+    const frontX = this.frontX();
     const moved = frontX !== this.drawnFront;
     // The edge boils in steps, like something being written: ten times a second is plenty while it stands still.
     if (moved || (!this.screen.reduced && this.clock > this.nextBoil)) {
@@ -365,11 +438,19 @@ class StarChart {
     }
     if (moved) {
       this.drawnFront = frontX;
-      this.frontTag.textContent = `2.0  ${Math.round((this.front + 1.5) / 13 * 100)}%`;
-      this.frontTag.style.transform = `translateX(${Math.round(Math.max(8, frontX - 62))}px)`;
+      const percent = Math.round((this.front + 1.5) / 13 * 100);
+      this.frontTag.textContent = percent >= 100 ? '2.0 is everywhere' : `2.0  ${percent}%`;
+      this.frontTag.style.transform = `translateX(${Math.round(Math.max(8, frontX - (percent >= 100 ? 150 : 62)))}px)`;
       this.nodes.forEach((b, i) => b.classList.toggle('bleached', this.chart.spots[i]!.x < frontX - 40));
     }
     this.drawLanes(dt, frontX);
+  }
+
+  /** Where the white field ends. The last step is longer: at 100% it stands at the edge of Arrival. */
+  private frontX(): number {
+    const x = this.chart.colX(this.front) + 26, home = this.chart.spots[this.run.nodes.length - 1]!;
+    const last = Math.max(0, Math.min(1, this.front - this.end + 1));
+    return x + (home.x - home.r * 0.4 - x) * last;
   }
 
   private drawLanes(dt: number, frontX: number): void {
