@@ -1,148 +1,199 @@
+import './hulls.css';
 import type { HullKind } from '../../sim/types';
 
-// Hull silhouettes, nose to the right, in a 220 x 100 box. Three flat tones as if the sun stood above: `lit`, `mid`,
-// `low`, then an accent and the windows. They only need to be told apart at 60 px, so shape does the work, not detail.
+// The 3D ships as small flat drawings: the same outline from the same tilt, nose to the right, in a 220 x 100 box. Used
+// below 100 px, on the map and in lists, and wherever a portrait is not there yet. Keep them in step with
+// src/render/hulls.ts: a scouted ship must be the ship you meet.
 
-type Role = 'lit' | 'mid' | 'low' | 'trim' | 'hole' | 'fire';
-interface Drawing { shapes: [Role, string][]; windows: [x: number, y: number][]; box: [x: number, y: number, w: number, h: number] }
+type Role = 'lit' | 'mid' | 'low' | 'paint' | 'stripe' | 'deck' | 'slot' | 'fire' | 'glass';
+type Shape = [Role, string];
+interface Drawing { shapes: Shape[]; windows: [x: number, y: number][]; box: [x: number, y: number, w: number, h: number] }
 
-const row = (x: number, y: number, n: number, step = 9): [number, number][] => Array.from({ length: n }, (_, i) => [x + i * step, y]);
+const range = (n: number): number[] => Array.from({ length: n }, (_, i) => i);
+const f1 = (n: number): string => n.toFixed(1);
+const row = (x: number, y: number, n: number, step = 9): [number, number][] => range(n).map((i) => [x + i * step, y]);
 const box = (x: number, y: number, w: number, h: number): string => `M${x} ${y}h${w}v${h}h${-w}z`;
-const disc = (x: number, y: number, r: number): string => `M${x - r} ${y}a${r} ${r} 0 1 0 ${2 * r} 0a${r} ${r} 0 1 0 ${-2 * r} 0z`;
+const oval = (x: number, y: number, rx: number, ry = rx): string => `M${x - rx} ${y}a${rx} ${ry} 0 1 0 ${2 * rx} 0a${rx} ${ry} 0 1 0 ${-2 * rx} 0z`;
+const polygon = (at: [number, number][]): string => `M${at.map(([x, y]) => `${f1(x)} ${f1(y)}`).join('L')}z`;
+/** The dark trench along the spine where a ship carries its files, with a seam between the places. */
+const trench = (x: number, y: number, w: number, h: number, places: number): Shape[] => [
+  ['deck', box(x, y, w, h)], ['slot', range(places - 1).map((i) => box(Number(f1(x + (w * (i + 1)) / places - 0.8)), y + 2, 1.6, h - 4)).join('')],
+];
+/** A lying barrel: the barge's cargo. */
+const drum = (role: Role, x: number, y: number, w: number, h: number): Shape[] => [
+  [role, `M${x + 4} ${y}h${w - 8}q4 0 4 5v${h - 10}q0 5-4 5h${8 - w}q-4 0-4-5v${10 - h}q0-5 4-5z`],
+  ['low', box(x + 8, y, 3, h) + box(x + w - 11, y, 3, h)],
+];
+const tyre = (x: number, y: number): Shape[] => [['low', oval(x, y, 10.5)], ['lit', oval(x, y, 6)], ['low', oval(x, y, 3.8)]];
+/** One piece of a ring seen from the battle camera, angles in turns. */
+function arc(x: number, y: number, r: number, inner: number, from: number, to: number, squash: number): string {
+  const edge = (radius: number, a: number, b: number): [number, number][] =>
+    range(7).map((i) => { const t = (a + ((b - a) * i) / 6) * Math.PI * 2; return [x + Math.cos(t) * radius, y + Math.sin(t) * radius * squash]; });
+  return polygon([...edge(r, from, to), ...edge(inner, to, from)]);
+}
+const gear = (x: number, y: number, r: number): Shape[] => [
+  ['mid', polygon(range(40).map((i) => { const t = (i / 40) * Math.PI * 2, q = i % 4 < 2 ? r : r - 3.5; return [x + Math.cos(t) * q, y + Math.sin(t) * q * 0.86]; }))],
+  ['low', oval(x, y, r * 0.55, r * 0.47)], ['mid', oval(x, y, r * 0.24, r * 0.2)],
+];
+const chevron = (x: number, y: number): string => `M${x} ${y}l6 5-6 5h4l6-5-6-5z`;
+const chimney = (x: number, y: number, h: number): Shape[] => [['mid', box(x, y, 12, h)], ['low', box(x, y + 7, 12, 4)], ['paint', oval(x + 6, y, 6, 3.6)]];
+const mirror = (points: [number, number][], axis: number): [number, number][] => points.map(([x, y]) => [x, 2 * axis - y]);
+
+const CLAW: [number, number][] = [[136, 40], [142, 24], [160, 11], [186, 11], [204, 24], [213, 41], [203, 45], [195, 30], [182, 20], [164, 20], [150, 30], [146, 42]];
+const CLAW_TIP: [number, number][] = [[200, 20.5], [204, 24], [213, 41], [203, 45], [195, 30], [192, 27]];
 
 const DRAWINGS: Record<HullKind, Drawing> = {
+  // Yours: a harbour tug in old tyres, a wheelhouse over the far side, two funnels astern.
   tug: {
-    box: [2, 8, 196, 78],
+    box: [6, 0, 202, 98],
     shapes: [
-      ['fire', 'M20 42L2 46v14l18 4z'], ['low', 'M18 34h26v38H18z'], ['mid', 'M36 28h92l34 10 32 14-8 16-44 10H46l-10-8z'],
-      ['lit', 'M36 28h92l34 10 32 14H36z'], ['mid', 'M78 28l8-18h40l16 22-6 4H78z'], ['lit', 'M78 28l8-18h40l8 11H84z'],
-      ['trim', 'M56 28h16v50H56z'], ['low', 'M150 58h40l-6 12-34 6z'], ['low', 'M84 76h46v8H84z'],
+      ['low', oval(66, 25, 10, 6) + oval(98, 25, 10, 6) + oval(130, 25, 10, 6)],
+      ['paint', 'M12 52l8 34 20 5h108c30-3 48-17 52-41z'], ['lit', 'M14 29l8-8h118c34 2 54 13 58 27-6 13-26 18-56 19H24l-10-7z'],
+      ['low', 'M138 19c44 0 68 13 68 31s-24 36-66 38l2-9c34-2 53-15 53-29s-20-21-57-22z'],
+      ...trench(34, 32, 116, 26, 6),
+      ['stripe', box(26, 71, 108, 4)], ...tyre(44, 87), ...tyre(74, 87), ...tyre(104, 87),
+      ['lit', box(38, 11, 32, 19)], ['paint', 'M34 2h36l4 10H36z'], ['low', box(8, 56, 8, 18) + box(18, 60, 8, 18)], ['paint', box(8, 56, 8, 4) + box(18, 60, 8, 4)],
     ],
-    windows: [...row(92, 14, 4), ...row(84, 58, 6)],
+    windows: [...row(42, 17, 3), ...row(122, 79, 3)],
   },
   lancer: {
-    box: [0, 8, 218, 84],
+    box: [2, 2, 216, 96],
     shapes: [
-      ['fire', 'M18 42L0 46v8l18 4z'], ['low', 'M40 40L18 8h30l40 28z'], ['low', 'M40 60L18 92h30l40-28z'],
-      ['mid', 'M16 38l54-10 62 6 84 16-84 16-62 6-54-10z'], ['lit', 'M16 38l54-10 62 6 84 16H16z'],
-      ['trim', 'M108 32l14 1v34l-14 1z'], ['low', 'M148 47h70l-26 6h-44z'], ['mid', 'M44 34l10-12h26l14 10z'],
+      ['lit', 'M52 38L18 4h30l38 32z'], ['paint', 'M18 4h30l8 7H25z'], ['low', 'M28 38L8 28v20l18 8zM28 62L8 74V56l18-8z'],
+      ['mid', 'M22 56h128l24-4-14 14-18 7H34z'], ['lit', 'M52 64L14 97h30l44-29z'], ['paint', 'M14 97h30l9-6H21z'],
+      ['lit', 'M20 34h122l34 15-34 16H20z'], ['paint', 'M158 41l8 4v10l-8 4z'], ['mid', 'M172 45l46 5-46 5z'],
+      ...trench(30, 37, 108, 22, 5), ['low', box(70, 27, 58, 4)],
     ],
-    windows: [...row(56, 26, 3), ...row(40, 56, 6)],
+    windows: row(60, 66, 9),
   },
   barge: {
-    box: [2, 14, 206, 72],
+    box: [8, 4, 204, 92],
     shapes: [
-      ['fire', 'M16 48L2 52v10l14 4z'], ['low', 'M14 40h18v32H14z'],
-      ['lit', box(44, 16, 34, 26)], ['mid', box(82, 16, 34, 26)], ['lit', box(120, 16, 34, 26)],
-      ['low', 'M44 24h34v3H44zM44 32h34v3H44zM120 24h34v3h-34zM120 32h34v3h-34z'], ['trim', box(82, 25, 34, 8)],
-      ['mid', 'M28 42h148l30 12-4 16-24 12H36l-8-8z'], ['lit', 'M28 42h148l30 12H28z'], ['low', 'M168 60h36l-3 10-23 12h-10z'],
-      ['lit', 'M160 42V26h16l8 16z'],
+      ...drum('mid', 46, 6, 40, 24), ...drum('low', 90, 6, 40, 24), ...drum('paint', 134, 6, 40, 24),
+      ['mid', 'M20 58h180l8-6-4 20-14 6H26z'], ['lit', 'M20 22h170l20 13v22l-12 7H20z'], ['low', box(10, 24, 14, 44)], ['lit', box(13, 28, 5, 36)],
+      ...trench(38, 28, 138, 24, 6),
+      ...drum('paint', 34, 66, 46, 30), ...drum('lit', 84, 66, 46, 30), ...drum('low', 134, 66, 46, 30),
     ],
-    windows: [...row(164, 30, 1), ...row(44, 62, 13)],
+    windows: row(34, 57, 17),
   },
   needle: {
-    box: [2, 14, 216, 72],
+    box: [2, 0, 214, 100],
     shapes: [
-      ['fire', 'M22 45L2 48v4l20 3z'], ['low', 'M58 14h12l12 28H50z'], ['low', 'M58 86h12l12-28H50z'],
-      ['mid', 'M20 42l30-6 70 2 98 12-98 12-70 2-30-6z'], ['lit', 'M20 42l30-6 70 2 98 12H20z'],
-      ['trim', 'M126 39l10 1v20l-10 1z'], ['mid', 'M92 24h30v8H92zM92 68h30v8H92z'], ['low', 'M100 32h6v36h-6z'],
+      ['low', 'M70 34L12 2l26 1 74 30z'], ['paint', 'M12 2l26 1 10 4-26 1z'], ['low', 'M70 66L6 99l28-3 76-29z'], ['paint', 'M6 99l28-3 10-4-25 1z'], ['stripe', 'M42 93l72-27h7L50 93z'],
+      ['lit', polygon(CLAW)], ['lit', polygon(mirror(CLAW, 50))], ['paint', polygon(CLAW_TIP)], ['paint', polygon(mirror(CLAW_TIP, 50))],
+      ['mid', 'M30 58h112l16-8v8l-16 12H58z'], ['low', 'M30 42l24-10h88l16 8v16l-16 8H56l-26-8z'],
+      ...trench(58, 37, 84, 22, 4),
     ],
-    windows: [...row(56, 54, 4)],
+    windows: row(66, 63, 8),
   },
+  // Decks of cabins down the near side, lifeboats under them.
   liner: {
-    box: [0, 10, 216, 80],
+    box: [2, 2, 216, 96],
     shapes: [
-      ['fire', 'M18 44L0 47v8l18 4z'], ['low', 'M28 32L16 10h24l24 18z'],
-      ['mid', 'M14 50C20 30 58 22 118 24c54 2 86 14 96 27-12 16-44 28-104 28C52 79 18 70 14 50z'],
-      ['lit', 'M14 50C20 30 58 22 118 24c54 2 86 14 96 27z'], ['trim', 'M18 60c30 6 150 8 180 0l-12 7c-40 7-120 7-156 0z'],
-      ['mid', 'M92 24l8-10h40l12 12z'], ['low', 'M90 79h48l-8 11H98z'],
+      ['lit', 'M34 24L8 4h18l30 18z'], ['paint', 'M8 4h18l7 4H14z'], ['lit', 'M30 74L6 97h20l26-20z'],
+      ['mid', 'M12 42l6 36 18 9h132l50-41z'], ['lit', 'M12 26l16-7h134l54 26-52 12H12z'], ['low', box(44, 15, 112, 4)],
+      ...trench(30, 25, 136, 22, 7), ['deck', box(40, 56, 122, 30)], ['paint', box(34, 86, 134, 3)],
+      ['lit', 'M52 90h14l-3 6h-8zM100 90h14l-3 6h-8zM148 90h14l-3 6h-8z'], ['paint', 'M76 90h14l-3 6h-8zM124 90h14l-3 6h-8z'],
     ],
-    windows: [...row(104, 17, 4), ...row(48, 36, 13), ...row(36, 47, 17)],
+    windows: range(4).flatMap((i) => row(43, 57.5 + i * 7, 13, 9.1)),
   },
+  // A disc of armour segments round a small hub.
   warden: {
-    box: [2, 6, 192, 88],
+    box: [36, 0, 148, 100],
     shapes: [
-      ['fire', 'M16 44L2 48v8l14 4z'], ['low', 'M14 36h24v30H14z'], ['mid', 'M32 32h84l30-6v50l-30-6H32z'], ['lit', 'M32 32h84l30-6v24H32z'],
-      ['low', 'M128 26l20-12v76l-20-12z'], ['mid', 'M146 8l22-2c30 26 30 62 0 88l-22-2z'], ['lit', 'M146 8l22-2c15 13 22 28 22 44h-44z'],
-      ['trim', 'M160 7l8-1c30 26 30 62 0 88l-8-1c26-26 26-60 0-86z'], ['mid', 'M54 32l6-14h28l10 14z'],
+      ['mid', oval(110, 53, 72, 47)], ['deck', oval(110, 48, 70, 46)],
+      ...range(8).map((i): Shape => [i % 2 ? 'paint' : 'lit', arc(110, 48, 72, 51, (i + 0.42) / 8, (i + 1.3) / 8, 0.655)]),
+      ['low', oval(110, 48, 47, 31)], ['stripe', arc(110, 48, 49, 46.5, 0, 0.5, 0.655) + arc(110, 48, 49, 46.5, 0.5, 1, 0.655)], ['mid', 'M52 60h116v5H52z'], ...trench(52, 35, 116, 25, 6),
     ],
-    windows: [...row(64, 23, 3), ...row(44, 57, 8)],
+    windows: [...row(86, 25, 6), ...row(86, 67.5, 6)],
   },
+  // A flight deck: two runways, an island, launch bays under the near edge.
   carrier: {
-    box: [0, 2, 218, 92],
+    box: [2, 2, 216, 94],
     shapes: [
-      ['fire', 'M12 34L0 37v7l12 3zM12 58L0 61v7l12 3z'], ['low', 'M10 28h22v50H10z'],
-      ['mid', 'M24 24h136l38 10 18 16v12l-18 16-38 10H40L24 78z'], ['lit', 'M24 24h136l38 10 18 16H24z'],
-      ['hole', 'M60 60h30v18H60zM98 60h30v18H98zM136 60h30v18h-30z'], ['trim', 'M60 56h106v4H60z'],
-      ['mid', 'M66 24V10h20V2h12v8h30l12 14z'], ['lit', 'M66 14v-4h20V2h12v8h30l4 5z'], ['low', 'M176 58h38l-16 18-22 6z'],
+      ['lit', 'M176 18l40 14-3 6-40-8zM176 66l42-6-2 7-40 10z'], ['mid', 'M10 60h150l48-14-8 20-38 16H18z'],
+      ['lit', 'M10 16L24 6h132l42 26 8 12-10 12-38 12H10z'], ['low', 'M16 19l11-8h126l38 24 6 9-8 8-34 11H16z'],
+      ...trench(26, 30, 144, 20, 9), ['lit', [0, 1, 2, 3, 4].map((i) => chevron(56 + i * 20, 15) + chevron(76 + i * 18, 53)).join('')],
+      ...range(4).flatMap((i): Shape[] => [['lit', box(50 + i * 30, 76, 24, 9)], ['deck', box(53 + i * 30, 79, 18, 9)], ['mid', box(56 + i * 30, 88, 12, 6)]]),
+      ['mid', box(26, 54, 34, 20)], ['lit', box(26, 48, 34, 10) + box(34, 40, 16, 8)], ['low', 'M41 28h2v12h-2zM34 27h16v2H34z'],
     ],
-    windows: [...row(74, 17, 6), ...row(38, 32, 14), ...row(38, 41, 17)],
+    windows: [...row(30, 62, 4, 7), ...row(66, 69, 11)],
   },
+  // Chimneys, gear wheels, cooling fins: a mill with a gun deck.
   foundry: {
-    box: [0, 2, 218, 94],
+    box: [2, 0, 214, 98],
     shapes: [
-      ['fire', 'M12 40L0 44v10l12 4z'], ['low', 'M10 32h20v36H10z'], ['low', 'M44 30V8h14v22zM66 30V2h14v28zM88 30V8h14v22z'],
-      ['fire', 'M46 8h10V4H46zM68 2h10v-2H68zM90 8h10V4H90z'], ['mid', 'M24 30h92v42l-16 12H40L24 72z'], ['lit', 'M24 30h92v18H24z'],
-      ['mid', disc(144, 52, 42)], ['lit', 'M102 52a42 42 0 0 1 84 0z'], ['hole', disc(144, 52, 25)], ['trim', 'M144 34a18 18 0 1 0 0.1 0zm0 8a10 10 0 1 1-.1 0z'],
-      ['mid', 'M180 40h22l16 8v8l-16 8h-22z'], ['lit', 'M180 40h22l16 8v4h-38z'],
+      ...gear(70, 16, 16), ['low', box(196, 26, 18, 11) + box(196, 54, 18, 11)], ['lit', range(5).map((i) => box(120 + i * 13, 5, 6, 16)).join('')],
+      ['mid', 'M8 58h166l30-10-8 24-16 8H18z'], ['lit', 'M8 30l16-12h154l26 16v18l-24 12H8z'],
+      ...trench(52, 30, 126, 22, 9),
+      ['lit', range(5).map((i) => box(122 + i * 13, 64, 7, 25)).join('')], ['paint', range(5).map((i) => box(122 + i * 13, 82, 7, 7)).join('')],
+      ...gear(90, 79, 19), ...chimney(12, 44, 30), ...chimney(27, 36, 40), ...chimney(42, 46, 32),
     ],
-    windows: [...row(34, 38, 8), ...row(34, 58, 7), ...row(34, 68, 7)],
+    windows: [...row(76, 21, 5), ...row(60, 55, 7)],
   },
+  // Server blades like ribs down both sides and the great dish astern.
   server: {
-    box: [0, 2, 218, 96],
+    box: [2, 0, 216, 100],
     shapes: [
-      ['fire', 'M12 26L0 29v6l12 3zM12 46L0 49v6l12 3zM12 66L0 69v6l12 3z'], ['low', 'M10 18h16v66H10z'],
-      ['mid', 'M22 10h44v82H22zM72 4h44v92H72zM122 10h44v80h-44z'], ['lit', 'M22 10h44v16H22zM72 4h44v18H72zM122 10h44v16h-44z'],
-      ['low', 'M22 42h44v3H22zM22 58h44v3H22zM22 74h44v3H22zM72 38h44v3H72zM72 54h44v3H72zM72 70h44v3H72zM122 42h44v3h-44zM122 58h44v3h-44zM122 74h44v3h-44z'],
-      ['trim', 'M27 48h12v4H27zM77 44h12v4H77zM77 76h12v4H77zM127 64h12v4h-12z'], ['low', 'M66 40h6v24h-6zM116 40h6v24h-6z'],
-      ['mid', 'M166 30h20l32 16v10l-32 16h-20z'], ['lit', 'M166 30h20l32 16v5h-52z'],
+      ['lit', arc(34, 44, 32, 25, 0, 0.5, 1.28) + arc(34, 44, 32, 25, 0.5, 1, 1.28)],
+      ['mid', range(5).map((i) => { const t = (i / 10) * Math.PI * 2 + 0.3, c = Math.cos(t), s = Math.sin(t) * 1.28; return polygon([[34 + c * 26 - s, 44 + s * 26 + c], [34 + c * 26 + s, 44 + s * 26 - c], [34 - c * 26 + s, 44 - s * 26 - c], [34 - c * 26 - s, 44 - s * 26 + c]]); }).join('')],
+      ['lit', range(10).map((i) => `M${62 + i * 13} 34V${12 + Math.abs(4 - i)}l3.5-6 3.5 6v26z`).join('')],
+      ['lit', 'M172 24l44 14-3 6-41-8zM172 66l46-10-3 8-43 12z'], ['mid', 'M52 56h122l38-10-8 14-32 14H56z'], ['lit', 'M50 26h126l36 18-36 18H50z'], ['paint', oval(46, 44, 9, 11)],
+      ...trench(60, 34, 124, 18, 11),
+      ['mid', range(10).map((i) => box(60 + i * 13, 62, 8, 32)).join('')], ['lit', range(10).map((i) => box(60 + i * 13, 58, 8, 7)).join('')],
     ],
-    windows: [...row(28, 32, 4), ...row(28, 66, 4), ...row(78, 28, 4), ...row(78, 61, 4), ...row(128, 32, 4), ...row(128, 50, 4), ...row(172, 41, 3)],
+    windows: range(10).flatMap((i): [number, number][] => [[61.3 + i * 13, 70], [61.3 + i * 13, 78], [61.3 + i * 13, 86]]),
   },
+  // Pods on a ring; nobody aboard has flown anywhere for years.
   station: {
-    box: [18, 0, 184, 100],
+    box: [36, 0, 148, 100],
     shapes: [
-      ['low', 'M18 40h40v20H18zM162 40h40v20h-40z'], ['trim', 'M20 42h9v16h-9zM32 42h9v16h-9zM179 42h9v16h-9zM191 42h9v16h-9z'],
-      ['mid', 'M110 2a48 48 0 1 0 .1 0zm0 13a35 35 0 1 1-.1 0z'], ['lit', 'M62 50a48 48 0 0 1 96 0h-13a35 35 0 0 0-70 0z'],
-      ['low', 'M106 12h8v76h-8z'], ['mid', disc(110, 50, 20)], ['lit', 'M90 50a20 20 0 0 1 40 0z'], ['low', 'M54 47h112v6H54z'], ['mid', disc(110, 50, 10)],
+      ['low', 'M100 14L92 0h30l6 12z'], ['low', arc(110, 52, 66, 61, 0, 0.5, 0.62) + arc(110, 52, 66, 61, 0.5, 1, 0.62)],
+      ['low', 'M107 14h6v76h-6zM62 26l4-4 92 56-4 4zM62 78l4 4 92-56-4-4z'],
+      ...range(8).map((i): Shape => [(['lit', 'low', 'lit', 'paint'] as const)[i % 4]!, arc(110, 52, 72, 48, (i + 0.18) / 8, (i + 0.82) / 8, 0.64)]),
+      ...trench(50, 41, 120, 22, 8),
     ],
-    windows: [],
+    windows: [[106, 86], [66, 77], [146, 77]],
   },
   drone: {
-    box: [30, 10, 160, 80],
+    box: [30, 6, 162, 88],
     shapes: [
-      ['fire', 'M56 44L34 48v4l22 4z'], ['low', 'M78 42L58 10h26l34 26zM78 58L58 90h26l34-26z'], ['mid', 'M52 40h70l66 10-66 10H52z'], ['lit', 'M52 40h70l66 10H52z'],
-      ['trim', disc(116, 50, 7)],
+      ['fire', 'M58 26L30 32l28 8zM58 60L30 68l28 6z'], ['lit', 'M66 40L58 10h34l50 34z'], ['lit', 'M66 58L50 94l48-6 58-34z'],
+      ['low', 'M64 36h76l50 15-50 16H64z'], ['stripe', 'M98 88l56-34h8l-56 33z'], ['mid', 'M56 22h36l8 5v12l-8 5H56l6-11zM56 56h36l8 5v12l-8 5H56l6-11z'], ['paint', box(84, 42, 22, 16)],
     ],
     windows: [],
   },
   missile: {
-    box: [16, 18, 194, 64],
+    box: [18, 4, 184, 92],
     shapes: [
-      ['fire', 'M46 40L16 46v8l30 6z'], ['low', 'M46 38L34 18h22l22 20zM46 62L34 82h22l22-20z'], ['mid', 'M44 36h112c26 0 42 6 52 14-10 8-26 14-52 14H44z'],
-      ['lit', 'M44 36h112c26 0 42 6 52 14H44z'], ['trim', 'M132 36h12v28h-12z'],
+      ['fire', 'M52 22L18 30l34 10zM52 60L18 70l34 8z'], ['lit', 'M70 36L56 8h28l34 26z'], ['lit', 'M70 64L56 92h28l34-26z'],
+      ['mid', 'M66 32h60l12 8v20l-12 8H66z'], ['low', 'M50 18h38l8 6v14l-8 6H50l6-13zM50 56h38l8 6v14l-8 6H50l6-13z'], ['paint', box(88, 38, 20, 20)],
+      ['glass', oval(164, 50, 33)], ['low', 'M160 12h8v76h-8zM131 46h66v8h-66z'], ['low', 'M164 12a38 38 0 1 0 .1 0zm0 6a32 32 0 1 1-.1 0z'],
     ],
     windows: [],
   },
   rock: {
-    box: [54, 4, 112, 92],
+    box: [54, 2, 112, 96],
     shapes: [
-      ['mid', 'M58 44l22-32 40-8 34 18 12 34-22 32-42 8-34-16z'], ['lit', 'M58 44l22-32 40-8 34 18-20 10-26-4-22 16z'],
-      ['low', 'M100 96l-32-16-6-18 30 8 26-10 24 6 24-10-22 32z'], ['low', 'M112 40l12-4 6 8-10 6z'],
+      ['mid', 'M58 40l24-32 36-4 34 14 12 34-22 34-34 12-34-16z'], ['lit', 'M58 40l24-32 36-4-10 26-30 18zM118 4l34 14-16 22-28-10z'],
+      ['low', 'M74 82l34 16 34-12-8-20-30 6zM142 86l22-34-24-2-6 16z'],
     ],
     windows: [],
   },
   moon: {
-    box: [60, 0, 100, 100],
+    box: [58, 0, 104, 100],
     shapes: [
-      ['mid', disc(110, 50, 49)], ['low', 'M72 81a49 49 0 0 0 76-62 49 49 0 0 1-76 62z'], ['lit', 'M64 34a49 49 0 0 1 62-30 60 60 0 0 0-62 30z'],
-      ['low', disc(94, 42, 10)], ['low', disc(122, 62, 7)], ['low', disc(114, 26, 5)], ['low', disc(86, 70, 5)],
+      ['mid', 'M60 50l8-28 22-17 26-3 26 12 16 24-2 28-18 22-28 10-28-8-18-18z'], ['lit', 'M60 50l8-28 22-17 26-3 26 12-20 14-30-2-18 16z'],
+      ['low', 'M156 66l-18 22-28 10-28-8 24-14 34-2zM98 44l14-4 8 10-10 8-12-6z'], ['lit', 'M124 58l12-6 10 8-10 8z'],
     ],
     windows: [],
   },
   loose: {
-    box: [74, 8, 72, 84],
-    shapes: [['mid', 'M78 10h44l22 22v58H78z'], ['lit', 'M122 10v22h22z'], ['trim', box(88, 46, 44, 5)], ['trim', box(88, 60, 44, 5)]],
+    box: [64, 4, 92, 92],
+    shapes: [
+      ['lit', 'M66 6h20v6H72v14h-6zM154 6h-20v6h14v14h6zM66 94h20v-6H72V74h-6zM154 94h-20v-6h14V74h6z'],
+      ['low', 'M84 66h52l6 8v10H78V74z'], ['mid', 'M88 26h34l12 10v32H88z'], ['lit', 'M88 26h34l12 10H98z'], ['paint', box(94, 48, 34, 7)],
+    ],
     windows: [],
   },
 };
@@ -157,7 +208,7 @@ export function hullSvg(kind: HullKind, tone: HullTone, face: 'left' | 'right' =
   const pad = 3;
   const flip = face === 'left' ? ` transform="translate(${2 * x + w} 0) scale(-1 1)"` : '';
   const shapes = d.shapes.map(([role, path]) => `<path class="h-${role}" d="${path}"/>`).join('');
-  const windows = d.windows.map(([wx, wy], i) => `<rect class="h-win" x="${wx}" y="${wy}" width="5.5" height="5.5" rx=".8" style="--i:${i}"/>`).join('');
+  const windows = d.windows.map(([wx, wy], i) => `<rect class="h-win" x="${wx}" y="${wy}" width="5.5" height="5" rx=".8" style="--i:${i}"/>`).join('');
   return `<svg class="hull hull-${tone}" viewBox="${x - pad} ${y - pad} ${w + 2 * pad} ${h + 2 * pad}" aria-hidden="true"><g${flip}>${shapes}${windows}</g></svg>`;
 }
 /** Width over height of a drawing, for layouts that place hulls by hand. */
