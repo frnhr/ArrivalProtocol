@@ -1021,6 +1021,11 @@ export function createHulls(ctx: RenderCtx): HullLayer {
       return hit ?? (onHull === null ? null : { body: onHull, file: null });
     },
     partModel: (kind) => standalone(kind, model(kind)),
+    warm(budgetMs) {
+      const until = performance.now() + budgetMs;
+      while (warmed < builders.length && performance.now() < until) pool(builders[warmed++]![0]);
+      return warmed >= builders.length;
+    },
     dispose() {
       for (const p of pools.values()) p.dispose();
       for (const g of models.values()) g.dispose();

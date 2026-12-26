@@ -39,6 +39,8 @@ export interface HullLayer extends Layer {
   pick(ray: THREE.Raycaster): { body: number; file: number | null } | null;
   /** A fresh, unlit-by-status model of a file, about 1 unit long, for the beam, the hand and the map. */
   partModel(kind: FileKind): THREE.Object3D;
+  /** Build models that are not built yet for about this long. True when nothing is left to build. */
+  warm(budgetMs: number): boolean;
 }
 
 /** Beams, shots, arrows, ghosts, trace, explosions, debris and dust. */

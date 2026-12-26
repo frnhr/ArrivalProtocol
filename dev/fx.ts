@@ -66,6 +66,7 @@ function standIn(): HullLayer {
     group,
     open() { for (const g of bodies.values()) group.remove(g); bodies.clear(); parts.clear(); },
     events() { /* the stand-in only shows the state */ },
+    warm: () => true,
     frame(f) {
       const seen = new Set<number>();
       for (const b of f.state.bodies) {

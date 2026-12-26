@@ -12,7 +12,7 @@ export type HullKind =
   | 'station' | 'drone' | 'missile' | 'rock' | 'moon' | 'loose';
 
 /** One file. `t` counts down to its next act (ticks); `n` is what is left of a file that wears out. */
-export interface FileInst { id: number; kind: FileKind; t: number; n: number; byPlayer?: boolean }
+export interface FileInst { id: number; kind: FileKind; t: number; n: number; byPlayer?: boolean; fresh?: boolean }   // fresh: just unlocked, tag it NEW
 
 /** One object in space: a folder. files[0] is the TOP: it burns first, and it is the hull's nose. */
 export interface Body {

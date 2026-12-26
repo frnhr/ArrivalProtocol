@@ -37,6 +37,7 @@ export function placeholderHulls(ctx: RenderCtx): HullLayer {
       return null;
     },
     partModel: () => new THREE.Object3D(),
+    warm: () => true,
   };
 }
 
