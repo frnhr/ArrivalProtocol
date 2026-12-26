@@ -20,7 +20,7 @@ export function prepare(desk: Desk, brief: ShipBrief): Promise<Loadout> {
   return new Promise((resolve) => {
     const T = W.prepare, p = new Page(desk, 'prepare'), c = desk.host.campaign(), top = bar(p, `${W.approach.contact} ${brief.ship}`), tr = track(brief.id, c.watch);
     desk.host.space.hide();
-    const limit = extraFiles(c), rounds = c.upgrades.includes('round') ? 3 : 2;
+    const limit = extraFiles(c), rounds = c.upgrades.includes('round') ? 2 : 1;
     let id = 0, sel = 0, drag: { load: Load; x: number; y: number; ghost: HTMLElement | null; from: HTMLElement } | null = null, over: Drop = null, swallow = false;
     const make = (kind: FileKind, own: boolean): Item => ({ id: id++, kind, own });
     const ready = c.roster.filter((r) => r.status === 'ready');

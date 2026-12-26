@@ -14,6 +14,8 @@ export const DESK_ID = 'desk';
 export type Pack = { person: string; files: FileKind[] };
 
 const CLOCK: Record<ShipId, number> = { kestrel: 11, 'anna-merrill': 12, tallow: 12, threshold: 13 };
+/** Turns aboard, on each watch. */
+export const turnsAboard = (ship: ShipId, watch: number): number => Math.max(8, CLOCK[ship] - (watch - 1));
 const TEAM_AT: Record<ShipId, Tile[]> = {
   kestrel: [[3, 5], [2, 4], [1, 5]],
   'anna-merrill': [[3, 3], [2, 4], [2, 2]],
@@ -174,7 +176,7 @@ export function setup(c: Campaign, team: readonly Pack[]): MissionSetup {
   let n = 0;
   const units = plan.units.map(({ id, name, ...u }, i): UnitSpec => ({ id: id ?? `${ship}-${c.watch}-${i + 1}`, name: name ?? names[n++]![0], ...u }));
   return {
-    deck, seed, clock: Math.max(8, CLOCK[ship] - (c.watch - 1)), rules: rulesFor(c), cageSlots: c.upgrades.includes('cage') ? 2 : 1,
+    deck, seed, clock: turnsAboard(ship, c.watch), rules: rulesFor(c), cageSlots: c.upgrades.includes('cage') ? 2 : 1,
     team: team.map((p, i) => ({ id: p.person, name: c.roster.find((q) => q.id === p.person)?.name ?? p.person, files: [...p.files], at: TEAM_AT[ship][i]!, face: 0 })),
     units, rooms: plan.rooms, sun: plan.sun ?? { phase: 0, cycle: 0, on: 0 },
   };

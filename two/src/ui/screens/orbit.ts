@@ -1,3 +1,4 @@
+import { SHIPS, turnsAboard } from '../../story/setups';
 // Two-body motion about the Moon, in km and seconds. The numbers on the approach screen all come from here.
 export const MU = 4902.8, MOON_R = 1737.4;
 
@@ -57,19 +58,19 @@ export function groundTime(o: Orbit): number {
 
 /** What the desk knows about each contact when its card opens. Times are seconds before the end of the fall: the ground, or the closest point. */
 export interface Track { orbit: Orbit; /** end of the fall, seconds before the closest point */ end: number; /** when the card opens */ open: number; /** the last moment an order at the helm still changes where she goes */ last: number; turns: number; designation: string }
-const falling = (orbit: Orbit, open: number, last: number, turns: number, designation: string): Track => ({ orbit, end: groundTime(orbit), open, last, turns, designation });
-const TRACKS: Record<string, Track> = {
-  kestrel: falling(hyperbola(-410, 1.12, 0.52), 3720, 1870, 10, 'LX-0417'),
-  merrill: falling(hyperbola(-690, 1.31, 1.66), 4210, 1990, 14, 'LX-0431'),
-  tallow: falling(hyperbola(-240, 0.94, 0.52), 4630, 2280, 14, 'LX-0452'),
-  threshold: falling(ellipse(-520, 5210, 1.05), 3460, 1310, 16, 'LX-0001'),
+const falling = (orbit: Orbit, open: number, last: number, designation: string): Omit<Track, 'turns'> => ({ orbit, end: groundTime(orbit), open, last, designation });
+const TRACKS: Record<string, Omit<Track, 'turns'>> = {
+  kestrel: falling(hyperbola(-410, 1.12, 0.52), 3720, 1870, 'LX-0417'),
+  merrill: falling(hyperbola(-690, 1.31, 1.66), 4210, 1990, 'LX-0431'),
+  tallow: falling(hyperbola(-240, 0.94, 0.52), 4630, 2280, 'LX-0452'),
+  threshold: falling(ellipse(-520, 5210, 1.05), 3460, 1310, 'LX-0001'),
 };
 /** Threshold's own frozen orbit, drawn on every plot. */
 export const STATION: Orbit = ellipse(1130, 7480, 1.9);
 
 export function track(id: string, watch = 1): Track {
   const key = Object.keys(TRACKS).find((k) => id.toLowerCase().includes(k)), t = TRACKS[key ?? 'kestrel']!;
-  return { ...t, turns: Math.max(8, t.turns - (watch - 1)) };
+  return { ...t, turns: turnsAboard((SHIPS.find((s) => s === id) ?? 'kestrel'), watch) };
 }
 /** Where she is, `before` seconds from the end of the fall. */
 export const falls = (t: Track, before: number): Fix => fix(t.orbit, -t.end - before);

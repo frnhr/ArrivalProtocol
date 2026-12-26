@@ -9,7 +9,8 @@ import { createDeckView } from '../view';
 import { createSpaceShots } from '../space/shots';
 import { ActorKit } from '../suit';
 
-const DAMP: Record<Settings['quality'], number> = { low: 0.75, medium: 1, high: 1 };
+/** Most pixels drawn at each quality. */
+const PIXELS: Record<Settings['quality'], number> = { low: 1.1e6, medium: 2.1e6, high: 3.7e6 };
 
 export async function game(canvas: HTMLCanvasElement, root: HTMLElement): Promise<void> {
   const query = new URLSearchParams(location.search);
@@ -19,7 +20,7 @@ export async function game(canvas: HTMLCanvasElement, root: HTMLElement): Promis
   const space: SpaceShots & { onCue?: (c: 'puff' | 'clamp' | 'burn' | 'cutoff') => void; setQuality?: (q: Settings['quality']) => void } = createSpaceShots(stage.renderer);
   space.onCue = (c) => sound.cue(c);
   const view = createDeckView(stage.renderer, canvas);
-  let campaign: Campaign = newCampaign((Date.now() ^ (Math.random() * 2 ** 31)) >>> 0), settings: Settings | null = null;
+  let campaign: Campaign = newCampaign((Date.now() ^ (Math.random() * 2 ** 31)) >>> 0);
   let mission: ReturnType<typeof playMission> | null = null, leave: ((v: 'quit') => void) | null = null;
 
   for (const e of ['pointerdown', 'keydown'] as const) addEventListener(e, () => sound.unlock(), { capture: true });
@@ -32,18 +33,25 @@ export async function game(canvas: HTMLCanvasElement, root: HTMLElement): Promis
   layer.style.pointerEvents = 'none';
 
   let suits: Promise<ActorKit> | null = null;
+  /** What the player asked for, and what the machine manages: slow frames lower the second. */
+  let chosen: Settings['quality'] | null = null, drawn: Settings['quality'] = 'medium';
+  const forced = query.get('quality') as Settings['quality'] | null;
+  function picture(q: Settings['quality']): void {
+    drawn = forced ?? q;
+    stage.budget(PIXELS[drawn]);
+    view.setQuality(drawn);
+    space.setQuality?.(drawn);
+  }
+  if (!forced) stage.watchSpeed(42, () => { if (drawn !== 'low') picture(drawn === 'high' ? 'medium' : 'low'); else stage.budget(6.5e5); });
   const screens = createScreens(layer, {
     campaign: () => campaign,
     space,
     sound: (n) => sound.ui(n),
     settings(s) {
-      settings = s;
       sound.setVolume(s.volume);
       canvas.style.filter = s.brightness === 1 ? '' : `brightness(${s.brightness})`;
-      stage.setScale(DAMP[s.quality]);
-      view.setQuality(s.quality);
+      if (s.quality !== chosen) { chosen = s.quality; picture(s.quality); }
       view.setCalm?.(s.calm);
-      space.setQuality?.(s.quality);
     },
     menu() { void screens.menu(false).then((m) => { if (m === 'quit') leave?.('quit'); }); },
     suits: (el) => suitsPicture(el, (suits ??= ActorKit.suit())),
@@ -116,7 +124,7 @@ export async function game(canvas: HTMLCanvasElement, root: HTMLElement): Promis
     await view.load(state);
     mission = playMission(state, {
       stage, view, root: deck, sound, campaign, mission: (campaign.watch - 1) * 4 + campaign.ship, first: campaign.ship === 0 && campaign.watch <= 1 && !campaign.log.length,
-      quality: settings?.quality ?? 'medium',
+      quality: drawn,
       save: (s) => keep({ ...campaign, mission: s }),
       menu: () => screens.menu(true),
     });

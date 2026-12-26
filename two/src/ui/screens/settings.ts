@@ -2,7 +2,7 @@ import type { Settings } from '../../app/types';
 
 const KEY = 'arrival-protocol-2.settings';
 export const readSettings = (): Settings => {
-  const base: Settings = { volume: 0.8, quality: 'high', brightness: 1, calm: matchMedia('(prefers-reduced-motion: reduce)').matches };
+  const base: Settings = { volume: 0.8, quality: 'medium', brightness: 1, calm: matchMedia('(prefers-reduced-motion: reduce)').matches };
   try {
     const s = JSON.parse(localStorage.getItem(KEY) ?? '{}') as Partial<Settings>;
     if (typeof s.volume === 'number') base.volume = Math.min(1, Math.max(0, s.volume));
