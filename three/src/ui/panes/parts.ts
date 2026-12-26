@@ -6,13 +6,13 @@ import type { Action, Id } from '../../sim/types';
 
 export interface Act { el: HTMLButtonElement; set(a: Action | null, label?: string, hint?: string): void }
 /** `hint`: exactly what a click does. The reason why it cannot comes from the sim. */
-export function button(ui: Ui, label: string, o: { go?: boolean; hint?: string; done?: (a: Action) => void } = {}): Act {
-  let a: Action | null = null, hint = o.hint ?? '', over = false;
+export function button(ui: Ui, label: string, o: { go?: boolean; hint?: string; done?: (a: Action) => void; /** false: not now, the click is not meant */ guard?: () => boolean } = {}): Act {
+  let a: Action | null = null, hint = o.hint ?? '';
   const no = (): string | null => a ? ui.host.why(a) : null;
   const say = (): void => { const n = no(); ui.hint(n ?? (hint || null), n ? 'no' : 'plain'); };
   const el = h('button', { class: `btn${o.go ? ' go' : ''}`, type: 'button', on: {
-    pointerenter: () => { over = true; say(); }, pointerleave: () => { over = false; ui.hint(null); },
-    click: () => { if (!a) return; if (no()) { ui.host.sound.ui('no'); say(); return; } ui.host.sound.ui('click'); const did = a; ui.host.act(did); o.done?.(did); if (over) say(); },
+    pointerenter: () => { say(); }, pointerleave: () => { ui.hint(null); },
+    click: () => { if (!a || o.guard && !o.guard()) return; if (no()) { ui.host.sound.ui('no'); say(); return; } ui.host.sound.ui('click'); const did = a; ui.host.act(did); o.done?.(did); ui.hint(null); /* the line below now says what came of it; the hint comes back with the pointer */ },
   } }, label);
   return { el, set(next, l, t) { a = next; if (l !== undefined) text(el, l); if (t !== undefined) hint = t; el.hidden = !a; if (a) cls(el, 'off', !!no()); } };
 }
@@ -21,10 +21,10 @@ export const nodeName = (ui: Ui, id: Id): string => ui.host.w.nodes.find((n) => 
 /** '11 Jun 05:40' */
 export const stamp = (ui: Ui, at: number): string => { const d = ui.host.sim.date(ui.host.w, at); return `${d.slice(8, 10)} ${MONTHS[+d.slice(5, 7) - 1] ?? ''} ${d.slice(11, 16)}`; };
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-/** A place that can be clicked: marks it on the map. Shift or double click opens the map. */
+/** A place that can be clicked: with no link up it becomes the end of the route. */
 export function place(ui: Ui, node: Id, label: string): HTMLElement {
-  const e = h('span', { class: 'addr', on: { click: (ev) => { ev.stopPropagation(); ui.host.sound.ui('click'); ui.mark(ui.marked === node && !ev.shiftKey ? null : node); if (ev.shiftKey) ui.go('map'); }, dblclick: () => { ui.mark(node); ui.go('map'); } } }, label);
-  return hinted(ui, e, () => `${nodeName(ui, node)}. Click: mark it on the map. Double click: open the map.`);
+  const e = h('span', { class: 'addr', on: { click: (ev) => { ev.stopPropagation(); ui.host.sound.ui('click'); ui.aim(node); if (ev.shiftKey) ui.go('map'); }, dblclick: () => ui.go('map') } }, label);
+  return hinted(ui, e, () => `${nodeName(ui, node)}. ${ui.host.w.link ? 'Click: mark it on the map.' : 'Click: aim the route at it.'}`);
 }
 /** Paragraphs in which addresses and the names of known places can be clicked. */
 export function prose(ui: Ui, box: HTMLElement, s: string): void {

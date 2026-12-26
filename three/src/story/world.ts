@@ -4,7 +4,7 @@ import type { Body, Id, Machine, Node, Part, Path, World } from '../sim/types';
 import { blob, course, data, drivers, folder, machine, node, operator, program, seen, text, user } from './kit';
 
 const TURN = Math.PI * 2;
-export const BODIES: Body[] = [{ id: 'earth', name: 'EARTH', at: [250, 290], r: 78, spin: TURN / 5400 }, { id: 'moon', name: 'MOON', at: [760, 270], r: 44, spin: TURN / 21600 }];
+export const BODIES: Body[] = [{ id: 'earth', name: 'EARTH', at: [250, 290], r: 95, spin: TURN / 5400 }, { id: 'moon', name: 'MOON', at: [760, 270], r: 50, spin: TURN / 21600 }];
 const HIGH_MOON = 155, LOW_MOON = 70, HIGH_EARTH = 195, LOW_EARTH = 112;
 /** Ten places on the high lunar ring, six on the high Earth ring. */
 const moonRing = (slot: number): Path => ({ t: 'orbit', round: 'moon', r: HIGH_MOON, period: PERIOD.highMoon, at: 2.2 + slot * TURN / 10 });
@@ -82,8 +82,8 @@ const others = (by: (id: Id) => Node): Machine[] => [
     log: [seen(-31000000, 'argo', 'signed in as weather'), seen(-30999000, null, 'gyro.drv removed by self test')], body: { lights: false, panels: 'folded', tumble: 0.8 },
   }),
   machine(by('pier9'), {
-    owner: 'PIER 9', tint: FREIGHT, model: 'depot', open: true, accounts: [user('public', '', 'user'), user('master', 'bollard')], watch: 1, level: 2, room: 60,
-    notice: 'PIER 9. Public shelf. Copy what you need. Old parts, no warranty. Do not ask what they came out of.',
+    owner: 'PIER 9', tint: FREIGHT, model: 'depot', open: true, accounts: [user('public', '', 'user'), user('master', 'bollard')], watch: 1, level: 2, room: 60, pages: ['store'],
+    notice: 'PIER 9. Public shelf. Copy what you need, nobody minds. The office is another matter. Old parts, no warranty. Do not ask what they came out of.',
     folders: [
       folder('/shelf', ...drivers('gyro', 'lights', 'heater', 'camera'), text('readme.txt', 1, '2092-08-01', 'harbour master', 'A driver is a part. No gyro.drv, no gyro, whatever is bolted to the frame. Upload it to /sys and look at HELM.')),
       folder('/office', data('berths.dat', 1, '2093-06-11', 'harbour master', [['1', 'MARLENE, arrives Friday'], ['2', 'free'], ['3', 'free, do not use'], ['4', 'BISHOP']]), text('lost.txt', 1, '2093-05-17', 'harbour master', 'One toolbox, green. One left shoe. One drawing of the station by a child, with names. It is on the wall in the office until somebody asks.')),
@@ -177,7 +177,7 @@ const others = (by: (id: Id) => Node): Machine[] => [
     ],
   }),
   machine(by('lark'), {
-    owner: 'MERIDIAN PASSENGER', tint: PASSENGER, model: 'shuttle', watch: 2, lock: 1, level: 2, accounts: [user('purser', 'teaspoon')], room: 24, notice: 'LARK. Boarding closes ten minutes before departure. Please have your name ready.',
+    owner: 'MERIDIAN PASSENGER', tint: PASSENGER, model: 'shuttle', watch: 2, lock: 1, level: 1, accounts: [user('purser', 'teacup')], room: 24, notice: 'LARK. Boarding closes ten minutes before departure. Please have your name ready.',
     folders: [
       folder('/cabin', data('passengers.list', 1, '2093-06-11', 'purser', [['1A', 'HARGREAVES, P.'], ['1B', 'HARGREAVES, D.'], ['2A', 'NAKAMURA, S.'], ['2B', 'OKORO, M.', ['OKORO, M.', 'empty']], ['3A', 'VESELY, J.'], ['3B', 'ILVES, K.'], ['count', '6', 'number']]), text('meals.txt', 1, '2093-06-11', 'purser', 'Six meals, one without salt. 3B will not eat before landing and would like nobody to ask twice.'), blob('cards.dat', 2, '2093-06-11', 'purser', { worth: 520 })),
       folder('/crew', text('crew.txt', 1, '2093-06-11', 'purser', 'Quist, captain\nAbara, second\nLemaire, cabin'), text('2B.txt', 1, '2093-06-11', 'Lemaire', '2B came aboard yesterday to look at the seat. She asked if the list goes to anybody on the ground. I said to everybody.')),
@@ -216,7 +216,7 @@ const others = (by: (id: Id) => Node): Machine[] => [
   }),
   machine(by('hammerfest'), {
     owner: 'HAMMERFEST GROUND', tint: '#7d95a0', model: 'dish', watch: 1, level: 2, accounts: [user('night', 'reindeer')], room: 30, notice: 'HAMMERFEST GROUND. Night desk. We forward. We do not read.',
-    folders: [folder('/desk', text('night.txt', 1, '2093-05-27', 'T. Aas', '02:40, forwarded one call to CORMORANT 3. No voice, only data. I said good night to it. I always do.'), text('snow.txt', 1, '2093-02-02', 'T. Aas', 'Dish cleared by hand, 40 minutes. Two calls missed. One rang again at six, the other did not.')), folder('/sys', ...drivers('radio', 'lights'))],
+    folders: [folder('/desk', text('night.txt', 1, '2093-05-27', 'T. Aas', '04:26, forwarded one call to CORMORANT 3. No voice, only data. I said good night to it. I always do.'), text('snow.txt', 1, '2093-02-02', 'T. Aas', 'Dish cleared by hand, 40 minutes. Two calls missed. One rang again at six, the other did not.')), folder('/sys', ...drivers('radio', 'lights'))],
     log: [seen(-1300400, 'kite1', 'forward to CORMORANT 3'), seen(-20000, null, 'signed in as night')],
   }),
   machine(by('halden'), {

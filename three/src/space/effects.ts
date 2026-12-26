@@ -18,7 +18,7 @@ export class Burner {
 void main() { vec3 d = normalize(vP - vE), i = 1.0 / d, a = (vec3(0.0, -11.0, -11.0) - vE) * i, b = (vec3(24.0, 11.0, 11.0) - vE) * i; vec3 lo = min(a, b), hi = max(a, b);
   float t0 = max(max(lo.x, max(lo.y, lo.z)), 0.0), t1 = min(hi.x, min(hi.y, hi.z)); if (t1 <= t0) discard; float ds = (t1 - t0) / 28.0, s = 0.0, h = 0.0; float j = fract(52.98 * fract(dot(gl_FragCoord.xy, vec2(0.0671, 0.00584))));
   for (int k = 0; k < 28; k++) { vec3 p = vE + d * (t0 + ds * (float(k) + j)); float r = length(p.yz), w = 0.86 + p.x * 0.62; float n = exp(-2.4 * r * r / (w * w)) / (w * w) * smoothstep(24.0, 9.0, p.x) * smoothstep(11.0, 5.0, r); s += n; h += n * exp(-p.x * 1.6); }
-  gl_FragColor = vec4((vec3(0.50, 0.62, 0.86) * s * uShare * 0.075 + vec3(1.0, 0.86, 0.68) * h * 0.30) * ds * uOn * (1.0 + 0.03 * sin(uTime * 71.0)), 1.0); }` });
+  gl_FragColor = vec4((vec3(0.50, 0.62, 0.86) * s * uShare * 0.21 + vec3(1.0, 0.86, 0.68) * h * 0.50) * ds * uOn * (1.0 + 0.03 * sin(uTime * 71.0)), 1.0); }` });
     const skin = new THREE.ShaderMaterial({ ...add, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2, uniforms: { uOn: { value: 0 } },
       vertexShader: 'varying float vK; void main(){ vK = uv.y; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
       fragmentShader: 'varying float vK; uniform float uOn; void main(){ float k = 1.0 - vK; gl_FragColor = vec4((vec3(1.0, 0.52, 0.24) * 0.035 * k + vec3(1.0, 0.80, 0.56) * 1.3 * pow(k, 6.0) + vec3(1.0, 0.93, 0.84) * 26.0 * smoothstep(0.86, 1.0, k)) * uOn, 1.0); }' });

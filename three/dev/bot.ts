@@ -59,11 +59,22 @@ export class Bot {
     else if (flag === 'end' && end === 'erase') this.visit(c.id, to, [{ t: 'gone', machine: to, file: 'operator.master' }]);
     else { this.stay = true; this.visit(c.id, to, [{ t: 'present', machine: to, file: op!.name }]); this.stay = false; if (w.link) { if (this.act({ t: 'command', id: 'wake' })) this.hand.log?.(`awake on ${m.name}`); else this.act({ t: 'hangup' }); } }
   }
+  /** ODESSA in one visit: arrival.sys comes back once and takes the heading with it. */
+  private odessa(c: Contract): void {
+    const { w, sim } = this, m = sim.machine(w, 'odessa')!, pace = this.hand.pace ?? 2, get = (n: string): File | undefined => files(m).find((f) => f.name === n), x = c.wants.find((y) => y.t === 'line');
+    this.stay = true; this.visit(c.id, 'odessa', c.wants.filter((y) => y.t !== 'flag')); this.stay = false; if (!w.link) return; this.wait(6, () => !!get('arrival.sys'));
+    for (let i = 0; i < 3 && w.link && !m.body.engine; i++) {
+      const s = get('arrival.sys'); if (s) { this.use('eraser', { t: 'file', where: m.id, file: s.id }); this.wait(20, () => !get('arrival.sys')); this.wait(pace); }
+      if (x?.t === 'line') this.act({ t: 'edit', where: m.id, file: get(x.file)!.id, key: x.key, value: x.value }); this.wait(pace); this.act({ t: 'command', id: 'engine' });
+    }
+    this.wait(16, () => !w.link); if (w.link) this.act({ t: 'hangup' });
+  }
   /** Leave the link up at the end of a visit. */ private stay = false;
   /** Everything one contract asks for. */
   contract(c: Contract, end: 'send' | 'erase' | 'leave' = 'leave'): boolean {
     const { w, sim } = this; if (c.state === 'offered' && !this.act({ t: 'take', contract: c.id })) return false;
     for (let round = 0; round < 4; round++) {
+      if (c.story === 'c8' && !w.flags['odessa-lit']) { this.odessa(c); continue; }
       const ok = sim.met(w, c), open = c.wants.filter((_, i) => !ok[i]), by = new Map<Id, Want[]>(); if (!open.length) break;
       for (const x of open) {
         if (x.t === 'flag') { if (!w.flags[x.flag] && !c.wants.some((y, i) => y.t !== 'flag' && !ok[i])) this.flag(c, x.flag, end); continue; }

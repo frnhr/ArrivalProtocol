@@ -46,13 +46,14 @@ export const makeRemote: MakePane = (ui0) => {
   sub.append(sNote, sLeft); const sign = h('div', { class: 'signin' }, h('div', { class: 'sg-box' }, h('div', { class: 'sg-row' }, h('label', {}, 'Name'), names), h('div', { class: 'sg-row' }, h('label', {}, 'Password'), lock), h('div', { class: 'sg-row' }, h('label', {}), h('div', { class: 'sg-under' }, h('div', { class: 'bar' }, sBar), sub, h('div', { class: 'sg-act' }, go, kept)))));
   const known = () => { const l = link(); return host.w.keys.find((k) => k.machine === l?.machine && k.user === user) ?? host.w.keys.find((k) => k.machine === l?.machine); };
   const enter = (): void => { if (act({ t: 'signin', user, pass: field.value })) { field.value = ''; field.blur(); } };
-  field.addEventListener('keydown', (e) => { e.stopPropagation(); if (e.key === 'Enter') enter(); if (e.key === 'Escape') { field.value = ''; field.blur(); } else host.sound.ui('key'); });
+  field.addEventListener('keydown', (e) => { e.stopPropagation(); if (!field.value && /^[1-8]$/.test(e.key) && !machine()?.accounts.some((a) => /^\d/.test(a.pass))) { const f = host.w.gateway.memory.filter((m) => m.program)[+e.key - 1]; e.preventDefault(); field.blur(); if (f) ui.hold(f.id); return; } // no word is begun: the number is a program
+    if (e.key === 'Enter') enter(); if (e.key === 'Escape') { field.value = ''; field.blur(); } else host.sound.ui('key'); });
   let locked = 0;
   function signin(l: Link, m: Machine, dt: number): void {
     if (!m.accounts.some((a) => a.user === user)) user = m.accounts[0]?.user ?? '';
     rows(names, m.accounts, (a) => a.user, (a) => h('button', { class: 'name', 'data-hint': `${a.user}: ${a.rights === 'admin' ? 'may do everything' : 'may read and copy'}`, on: { click: () => { user = a.user; host.sound.ui('click'); } } }, h('b', { class: 'mono' }, a.user), h('span', { class: 'dim' }, a.rights === 'admin' ? 'full rights' : 'read, copy')), (e, a) => cls(e, 'sel', a.user === user));
     lock.dataset.use = `password:${user}`;
-    const task = host.w.running.find((r): r is Extract<Running, { t: 'break' }> => r.t === 'break' && r.machine === m.id), k = known(), inside = l.rights !== 'none' && l.user;
+    const task = host.w.running.find((r): r is Extract<Running, { t: 'break' }> => r.t === 'break' && r.machine === m.id), k = known(), inside = l.rights !== 'none' && l.user; if ((task || inside) && document.activeElement === field) field.blur(); // the keys belong to the desk again
     const typed = field.value, shown = task ? task.letters : inside && k ? k.pass : typed, len = Math.min(MOST, Math.max(shown.length, task || inside && k ? 1 : SLOTS)), now = task ? [...task.letters].filter((c) => c !== '_').length : 0;
     if (now < locked) locked = now; if (lock.dataset.n !== len + '') { lock.dataset.n = len + ''; lock.style.setProperty('--n', len + ''); }
     wheels.forEach((x, i) => {
@@ -105,7 +106,7 @@ export const makeRemote: MakePane = (ui0) => {
   const helm = h('div', { class: 'helm scroll' }), state = h('div', { class: 'h-state' }), helmNone = h('div', { class: 'nil dim' }, 'No drivers aboard. Nothing here answers.');
   const split = (s: string): [string, string] => { const i = s.search(/ [A-Z]{2,}/); return i < 0 ? [s, 'RUN'] : [s.slice(0, i), s.slice(i + 1)]; };
   function helmPage(m: Machine): void {
-    const b = m.body, st: [string, string][] = [['Lights', b.lights ? 'on' : 'off'], ['Panels', b.panels], ['Bay', b.bay], ['Engine', b.engine ? 'burning' : 'idle'], ['Turning', b.tumble < 0.02 ? 'steady' : b.tumble < 0.4 ? 'slowly' : 'out of control'], ['Containers', `${b.cargo}`], ['Damage', b.damage ? `${Math.round(b.damage * 100)} %` : 'none']];
+    const b = m.body, st: [string, string][] = [['Lights', b.lights ? 'on' : 'off'], ['Panels', b.panels], ['Bay', b.bay], ['Engine', b.engine ? 'burning' : 'idle'], ['Turning', b.tumble < 0.02 ? b.heading === undefined ? 'steady' : `to ${b.heading.toFixed(1).padStart(5, '0')}` : b.tumble < 0.4 ? 'slowly' : 'out of control'], ['Containers', `${b.cargo}`], ['Damage', b.damage ? `${Math.round(b.damage * 100)} %` : 'none']];
     rows(state, st, (x) => x[0], (x) => h('div', {}, h('span', { class: 'dim' }, x[0]), h('b')), (e, x) => text(e.children[1]!, x[1]));
     const cs = host.sim.commands(host.w, m); cls(helmNone, 'off', cs.length > 0);
     rows(helm, cs, (c) => c.id, (c) => h('div', { class: 'cmd', on: { click: () => { if (act({ t: 'command', id: c.id })) host.sound.ui('click'); } } }, h('i', { class: 'lever' }, h('i')), h('div', { class: 'cmd-t' }, h('b'), h('span', { class: 'dim' })), h('span', { class: 'cmd-a mono' })), (e, c: Command) => {
@@ -115,13 +116,15 @@ export const makeRemote: MakePane = (ui0) => {
 
   // ------------------------------------------------------------ log
   const log = h('div', { class: 'log scroll' }), logNote = h('div', { class: 'log-note' }), logPage = h('div', { class: 'p-log' }, h('div', { class: 'head log-row' }, h('span', { class: 'l-t' }, 'Time'), h('span', { class: 'l-a' }, 'From'), h('span', { class: 'grow' }, 'What')), log, logNote);
+  let held: string[] = []; const spot = (e: LogEntry): number => { const i = held.indexOf(e.id); return i < 0 ? 1e4 : i; };
   function logs(m: Machine): void {
-    const mine = m.log.filter((e) => e.mine).reverse(), all: LogEntry[] = [...mine, ...m.log.filter((e) => !e.mine).reverse()];
-    rows(log, all, (e) => e.id, (e) => h('div', { class: 'row log-row', 'data-use': `entry:${e.id}`, 'data-hint': e.mine ? 'Your line. Use eraser on it' : e.from ? 'Click: show this address on the map' : '', on: { click: () => { if (e.from) { host.sound.ui('click'); ui.mark(e.from); } } } }, h('i', { class: 'prog del' }), h('span', { class: 'mono l-t' }), h('span', { class: 'mono l-a' }), h('span', { class: 'grow' }), h('span', { class: 'tag' })), (el, e) => {
+    const gone = (e: LogEntry): boolean => e.text === '[line removed]', mine = m.log.filter((e) => e.mine && !gone(e)).reverse(), all: LogEntry[] = [...mine, ...m.log.filter((e) => !e.mine || gone(e)).reverse()], faint = m.log.some((e) => e.mine && gone(e));
+    if (ui.hands.file && held.length) all.sort((a, b) => spot(a) - spot(b)); held = all.map((e) => e.id); // with a tool in hand nothing moves under it: new lines wait at the end
+    rows(log, all, (e) => e.id, (e) => h('div', { class: 'row log-row', 'data-use': `entry:${e.id}`, 'data-hint': e.mine && !gone(e) ? 'Your line. Use eraser on it' : e.from ? 'Click: show this address on the map' : '', on: { click: () => { if (e.mine && !gone(e)) { ui.hint('Your line. Take eraser, then click the line', 'no'); return; } if (e.from) { host.sound.ui('click'); ui.mark(e.from); } } } }, h('i', { class: 'prog del' }), h('span', { class: 'mono l-t' }), h('span', { class: 'mono l-a' }), h('span', { class: 'grow' }), h('span', { class: 'tag' })), (el, e) => {
       const r = host.w.running.find((x) => x.t === 'wipe' && x.entry === e.id), c = el.children; (c[0] as HTMLElement).style.width = `${(r?.progress ?? 0) * 100}%`;
-      text(c[1]!, host.sim.date(host.w, e.at).slice(5, 19)); text(c[2]!, e.from ? ui.address(e.from) : 'local'); text(c[3]!, e.text); text(c[4]!, r ? left(r.left) : e.mine ? 'YOU' : ''); cls(el, 'mine', !!e.mine);
+      text(c[1]!, host.sim.date(host.w, e.at).slice(5, 19)); text(c[2]!, e.from ? ui.address(e.from) : 'local'); text(c[3]!, e.text); text(c[4]!, r ? left(r.left) : mine.includes(e) ? 'YOU' : e.mine ? 'was yours' : ''); cls(el, 'mine', mine.includes(e)); cls(el, 'blank', gone(e));
     });
-    text(logNote, mine.length ? 'Your line is in this log. Somebody will read it.' : 'No line of yours in this log.'); cls(logNote, 'clean', !mine.length);
+    text(logNote, mine.length ? 'Your line is in this log. Somebody will read it.' : faint ? 'Your line is gone. The empty place stays, and somebody may wonder.' : 'No line of yours in this log.'); cls(logNote, 'clean', !mine.length);
   }
 
   // ------------------------------------------------------------ notice, store, board

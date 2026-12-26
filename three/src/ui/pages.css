@@ -47,3 +47,11 @@
 @container pg (max-height: 250px) { .trails { max-height: 36px; } .hunt:not([hidden]) ~ .trails { display: none; } }
 @container pg (max-height: 330px) { .cols-mail ~ .pg-view { display: none; } }
 .brief { margin: 7px 0 2px; padding-top: 6px; border-top: 1px solid #101d31; white-space: pre-line; color: var(--dim); } .where { display: flex; gap: 12px; padding: 0 6px; white-space: nowrap; }
+.job .body.over { mask-image: linear-gradient(#000 calc(100% - 26px), #0003); } .job .brief { color: #8fabc6; line-height: 1.42; } .job .body.over::after { content: ''; }
+.cols-store > :first-child { border-left: 3px solid #4a6483; padding-left: 9px; } .item.shut > :first-child, .item.own > :first-child { border-left-color: #22364f !important; } .cols-store .bar.is > i { transition: width .12s linear; }
+.settings .keys { grid-template-columns: calc(96px * var(--scale)) minmax(0, 1fr); gap: 5px 12px; align-items: center; } .settings kbd { font: calc(11px * var(--scale))/1.5 var(--font); color: var(--act2); background: #0b1729; border: 1px solid var(--line2); padding: 0 6px; margin-right: 4px; white-space: nowrap; display: inline-block; } .settings .seg .on { background: #1a4fa8; border-color: #4f93ff; } .settings .set:hover { background: #0b1524; } .settings .head { margin-top: 14px; } .settings .range:hover::-webkit-slider-thumb { background: var(--act2); }
+
+/* contracts: a new offer, what is still to come, an answer that is written but not yet judged, the last step */
+.row.fresh .name { color: var(--white); font-weight: 700; } .row.fresh .when { color: var(--act2); } .pg-wait { padding: 9px 12px; }
+.wants .said i { background: linear-gradient(135deg, var(--act2) 50%, #0000 50%); } 
+.where[hidden] { display: none; }

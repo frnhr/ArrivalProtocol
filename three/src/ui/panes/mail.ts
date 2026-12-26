@@ -1,10 +1,10 @@
 import type { File, Id, Mail } from '../../sim/types';
 import { cls, h, rows, text } from '../kit/dom';
-import type { MakePane } from '../types';
+import type { Pane, Ui } from '../types';
 import { button, prose, slow, stamp, type Act } from './parts';
 
-export const makeMail: MakePane = (ui) => {
-  const { host } = ui; let sel: Id | null = null, drawn = '', on = false; let acts: (() => void)[] = [];
+export const makeMail = (ui: Ui): Pane & { open(id: Id): void } => {
+  const { host } = ui; let sel: Id | null = null, drawn = '', on = false, asked = false; let acts: (() => void)[] = [];
   const list = h('div', { class: 'pg-list scroll' }), empty = h('div', { class: 'pg-none' }, 'No mail.');
   const subject = h('h2'), from = h('span', { class: 'white' }), when = h('span', { class: 'dim' }), body = h('div', { class: 'pg-text' }), files = h('div', { class: 'files' }), answer = h('div', { class: 'replies' });
   const view = h('div', { class: 'pg-view' }, h('header', {}, h('div', { class: 'grow' }, subject, h('div', {}, h('span', { class: 'dim' }, 'From  '), from)), when), h('div', { class: 'scroll pg-body' }, body, files), answer);
@@ -34,7 +34,7 @@ export const makeMail: MakePane = (ui) => {
     cls(view, 'blank', !cur); if (cur) { show(cur); for (const f of acts) f(); }
   };
   const s = slow(draw);
-  return { el, title: () => { const n = host.w.mail.filter((m) => !m.read).length; return n ? `Mail, ${n} new` : 'Mail'; }, update: s.tick, event: s.now,
-    shown: (v) => { if (v && !on) { const m = [...host.w.mail].reverse().find((x) => !x.read); if (m) sel = m.id; } on = v; if (v) { drawn = ''; s.now(); } },
+  return { el, open(id) { asked = true; sel = id; if (on) open(id); else ui.go('mail'); asked = false; }, title: () => { const n = host.w.mail.filter((m) => !m.read).length; return n ? `Mail, ${n} new` : 'Mail'; }, update: s.tick, event: s.now,
+    shown: (v) => { if (v && !on && !asked) { const m = [...host.w.mail].reverse().find((x) => !x.read); if (m) sel = m.id; } on = v; if (v) { drawn = ''; s.now(); } },
     key: (e) => { if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return false; const k = [...list.children].map((x) => (x as HTMLElement).dataset.key!).filter(Boolean), n = k[Math.max(0, Math.min(k.length - 1, k.indexOf(sel ?? '') + (e.key === 'ArrowDown' ? 1 : -1)))]; if (n) open(n); return true; } };
 };

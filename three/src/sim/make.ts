@@ -28,3 +28,9 @@ export const machine = (p: Partial<Machine> & Pick<Machine, 'id' | 'name'>): Mac
 export const node = (id: Id, kind: NodeKind, name: string, path: Path, p: Partial<Node> = {}): Node => ({ id, kind, name, path, known: true, ...p });
 export const logEntry = (p: Partial<LogEntry> & Pick<LogEntry, 'text'>): LogEntry => ({ id: newId('l'), at: 0, from: null, ...p });
 export const mail = (p: Partial<Mail> & Pick<Mail, 'from' | 'subject' | 'text'>): Mail => ({ id: newId('m'), at: world?.now ?? 0, read: false, ...p });
+
+/** A copy of operator: the world as it is, asleep. Whoever wakes in it finds the flag `asleep`. */
+export const snapshot = (w: World, machine: Id): void => {
+  const flags = { ...w.flags, asleep: true }, s = { ...w, flags, copies: [], link: null, running: [], hunt: null, trails: [], later: [], speed: 1 as const };
+  w.flags['copied-done'] = Number(w.flags.done ?? 0); w.copies = [...w.copies.filter((x) => x.machine !== machine), { machine, at: w.now, world: JSON.stringify(s) }].slice(-3);
+};

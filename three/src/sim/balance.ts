@@ -6,8 +6,8 @@ export const DIAL = 0.55;                         // seconds a hop, plus its lig
 export const DELAY = { near: 0.05, far: 1.28 };   // seconds of light per hop: near one body, Earth to Moon
 
 /** Trace: (BASE + per hop) x WATCH. A hop is a relay between you and the target. */
-export const TRACE = { base: 8, hop: 4, far: 3 /* that hop crosses from Earth to Moon */, mine: 3 /* you hold an account there */ };
-export const WATCH = [Infinity, 1, 0.8, 0.65, 0.55, 0.45] as const;   // by Machine.watch
+export const TRACE = { base: 8, hop: 4, far: 3 /* that hop crosses from Earth to Moon */, mine: 3 /* you hold an account there */, echo: 1.15 /* tracer 2 answers for you: every trace takes this much longer */ };
+export const WATCH = [Infinity, 1, 0.8, 0.65, 0.6, 0.45] as const;   // by Machine.watch
 export const NOTICE = [0.5, 0.25] as const;
 export const beep = (left: number): number => Math.min(2, Math.max(0.12, left / 20)); // seconds between beeps; under 2 s one long tone
 export const PATCH = { time: 5, trace: 0.25 };    // a hop has set: this long to patch, and the trace jumps on by this share
@@ -24,6 +24,7 @@ export const HOLD = { mask: 0.25, bypass: 0.4 };                      // share o
 export const BYPASS = 4;                                              // seconds until it holds
 export const MASK = [0, 20, 30, 45, 60, 90] as const;                 // seconds a watched machine does not notice, less MASK_WATCH for every watch level, never under 8
 export const MASK_WATCH = 8;
+export const MASK_LEAST = 8;
 export const NEW_PASSWORD = 600;                                      // a watched machine changes a broken password after this long
 /** Blocks per second over the link at dish 1, and what every hop past the third takes from it (never more than `most`). */
 export const COPY = { rate: 0.28, hop: 0.05, most: 0.25, version: [0, 1, 1.4, 1.9, 2.5, 3] as const };

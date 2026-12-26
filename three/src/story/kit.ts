@@ -21,11 +21,11 @@ export const folder = (name: string, ...files: File[]): Folder => make.folder(na
 export const user = (name: string, pass: string, rights: Account['rights'] = 'admin'): Account => ({ user: name, pass, rights });
 export const seen = (at: number, from: Id | null, line: string): LogEntry => make.logEntry({ at, from, text: line });
 export const node = (id: Id, kind: NodeKind, name: string, path: Path, known = true, mine = false): Node => make.node(id, kind, name, path, mine ? { known, mine } : { known });
-type Setup = { owner: string; tint: string; notice: string; model: Model; accounts?: Account[]; open?: boolean; watch?: number; lock?: number; level?: number; room?: number; harmless?: boolean; quiet?: boolean; folders: Folder[]; log?: LogEntry[]; body?: Partial<BodyState> };
+type Setup = { owner: string; tint: string; notice: string; model: Model; accounts?: Account[]; open?: boolean; watch?: number; lock?: number; level?: number; room?: number; harmless?: boolean; quiet?: boolean; pages?: Machine['pages']; folders: Folder[]; log?: LogEntry[]; body?: Partial<BodyState> };
 /** A machine has the id of its node. */
 export const machine = (n: Node, s: Setup): Machine => make.machine({
   id: n.id, name: n.name, owner: s.owner, tint: s.tint, notice: s.notice, open: s.open ?? false, accounts: s.accounts ?? [], watch: s.watch ?? 0, lock: s.lock ?? 0, breakLevel: s.level ?? 1,
-  capacity: s.room ?? 40, folders: s.folders, log: s.log ?? [], body: make.body(s.model, s.body), ...(s.harmless ? { harmless: true } : {}), ...(s.quiet ? { quiet: true } : {}),
+  capacity: s.room ?? 40, folders: s.folders, log: s.log ?? [], body: make.body(s.model, s.body), ...(s.harmless ? { harmless: true } : {}), ...(s.quiet ? { quiet: true } : {}), ...(s.pages ? { pages: s.pages } : {}),
 });
 
 // ---- things to do to a running world
@@ -47,7 +47,11 @@ export const show = (w: World, ...ids: Id[]): void => { for (const n of w.nodes)
 export const post = (w: World, from: string, subject: string, body: string, more: Partial<Pick<Mail, 'files' | 'replies'>> = {}): Event => {
   const m = make.mail({ at: w.now, from, subject, text: body, ...more }); w.mail.push(m); return { t: 'mail', mail: m.id };
 };
+/** A log is read from the top: oldest first, whatever was written into it later. */
+export const sorted = (m: Machine | undefined): void => { m?.log.sort((a, b) => a.at - b.at); };
+/** One line in the bottom bar. */
+export const tell = (w: World, words: string, tone: World['log'][number]['tone'] = 'plain'): void => { w.log.push({ at: w.now, text: words, tone }); };
 /** Beats that wait: a flag 'due:<id>' with its time. story.tick runs them. */
 export const soon = (w: World, seconds: number, id: string): void => { w.flags[`due:${id}`] = w.now + seconds; };
 export const newsSoon = (w: World, seconds: number, line: string): void => soon(w, seconds, `news|${line}`);
-export { rnd as chance, pick, program } from '../sim/make';
+export { rnd as chance, pick, program, snapshot } from '../sim/make';

@@ -16,7 +16,7 @@ export interface Look {
   stars: number; milkyWay: number; cityLights: number; airglow: number; /** faint blue fill on the night side of Earth */ moonlight: number;
   /** of the finished picture: 1 = no colour; bands that slip, 0..1; brightness */ grey: number; tear: number; dim: number;
 }
-export interface SpaceViewOptions { assets?: string; samples?: number; shadowSize?: number; /** cube size of the reflected-planet light */ envSize?: number; /** '1k' = small maps, for an Earth that is a dot */ earth?: '1k' | '4k' | '8k'; /** false = no Milky Way picture (11 MB) */ milky?: boolean }
+export interface SpaceViewOptions { assets?: string; samples?: number; shadowSize?: number; /** cube size of the reflected-planet light */ envSize?: number; /** '1k' = only the small maps of the Earth */ earth?: '1k' | '4k' }
 
 /** Runs `f` and leaves the shared renderer exactly as it was: the deck draws with the same one. */
 export function keepRenderer<T>(r: THREE.WebGLRenderer, f: () => T): T {
@@ -72,12 +72,12 @@ export class SpaceView {
   private hdr: THREE.WebGLRenderTarget; private chain: THREE.WebGLRenderTarget[] = [];
   private quad: THREE.Mesh; private quadScene = new THREE.Scene(); private quadCam = new THREE.Camera(); private down: THREE.ShaderMaterial; private out: THREE.ShaderMaterial;
   private envCube: THREE.WebGLCubeRenderTarget; private envCam: THREE.CubeCamera; private pmrem: THREE.PMREMGenerator; private envRt: THREE.WebGLRenderTarget | null = null; private envKey = '';
-  private samples: number; private lutTex = buildLut(); private assets: string; private small: string; private milky: boolean; private size = new THREE.Vector2();
+  private samples: number; private lutTex = buildLut(); private assets: string; private small: string; private size = new THREE.Vector2();
   private lampU = { uPixel: { value: 0.001 }, uDpr: { value: 1 } };
   readonly skyRotation = new THREE.Matrix3();
 
   constructor(renderer: THREE.WebGLRenderer, o: SpaceViewOptions = {}) {
-    this.renderer = renderer; this.assets = o.assets ?? './assets/space/'; this.small = o.earth === '1k' || o.earth === '4k' ? `_${o.earth}` : ''; this.milky = o.milky ?? true; this.samples = o.samples ?? 4;
+    this.renderer = renderer; this.assets = o.assets ?? './assets/space/'; this.small = `_${o.earth ?? '4k'}`; this.samples = o.samples ?? 4;
     this.hdr = new THREE.WebGLRenderTarget(4, 4, { type: THREE.HalfFloatType, samples: this.samples, depthBuffer: true });
     // Earth's axis is tilted against the ecliptic; the star map is equatorial. World axes here: equatorial (+Y celestial north).
     const add = { transparent: true, depthTest: false, depthWrite: false } as const;
@@ -121,20 +121,26 @@ export class SpaceView {
       const t = await tl.loadAsync(`${A}${n}.webp`); if (colour) t.colorSpace = THREE.SRGBColorSpace; if (gray) t.format = THREE.RedFormat;
       t.wrapS = THREE.RepeatWrapping; if (repeat) t.wrapT = THREE.RepeatWrapping; t.anisotropy = an; t.generateMipmaps = true; t.minFilter = THREE.LinearMipmapLinearFilter; return t;
     };
-    const jobs: Promise<void>[] = []; const put = (u: U, k: string, p: Promise<THREE.Texture>): void => { if (!u[k]!.value) jobs.push(p.then((t) => { u[k]!.value = t; })); };
-    if (which.includes('earth')) { const u = this.b.earth.u; put(u, 'tDay', tex(`earth_day${this.small}`, true, false)); put(u, 'tNight', tex(`earth_night${this.small}`, false, true)); put(u, 'tCloud', tex(`earth_cloud${this.small}`, false, true)); put(u, 'tWater', tex(`earth_water${this.small}`, false, true)); put(u, 'tDetail', tex('cloud_detail', false, false, true)); }
-    if (which.includes('moon')) { const u = this.b.moon.u; put(u, 'tColor', tex('moon_color', true, false)); put(u, 'tHeight', tex('moon_height', false, true)); put(u, 'tSx', tex('moon_slope_x', false, true)); put(u, 'tSy', tex('moon_slope_y', false, true)); put(u, 'tDetail', tex('moon_detail', false, false, true)); }
-    if (sky && !this.stars) {
-      if (this.milky) put(this.skyU, 'tMilky', tex('milkyway', true, false));
-      jobs.push(fetch(`${A}stars.bin`).then((r) => r.arrayBuffer()).then((buf) => {
+    // the small map first, then the big one in its place, one after another so that the picture never stops
+    const jobs: Promise<void>[] = []; const put = (u: U, k: string, n: string, colour: boolean, gray: boolean, repeat = false, big = n): void => {
+      if (u[k]!.value) return; const set = (t: THREE.Texture): void => { const old = u[k]!.value as THREE.Texture | null; u[k]!.value = t; old?.dispose(); };
+      jobs.push(tex(`${n}_1k`, colour, gray, repeat).then((t) => { set(t); if (this.small !== '_1k' || !n.startsWith('earth')) this.later.push(async () => { const t2 = await tex(big, colour, gray, repeat); await new Promise((f) => setTimeout(f, 60)); this.renderer.initTexture(t2); set(t2); }); }));
+    };
+    if (which.includes('earth')) { const u = this.b.earth.u, s = this.small; put(u, 'tDay', 'earth_day', true, false, false, `earth_day${s}`); put(u, 'tNight', 'earth_night', false, true, false, `earth_night${s}`); put(u, 'tCloud', 'earth_cloud', false, true, false, `earth_cloud${s}`); put(u, 'tWater', 'earth_water', false, true, false, `earth_water${s}`); put(u, 'tDetail', 'cloud_detail', false, false, true); }
+    if (which.includes('moon')) { const u = this.b.moon.u; put(u, 'tColor', 'moon_color', true, false); put(u, 'tSx', 'moon_slope_x', false, true); put(u, 'tSy', 'moon_slope_y', false, true); put(u, 'tHeight', 'moon_height', false, true); put(u, 'tDetail', 'moon_detail', false, false, true); }
+    if (sky && !this.starry) { this.starry = true; // nobody waits for them
+      void fetch(`${A}stars.bin`).then((r) => r.arrayBuffer()).then((buf) => {
         const n = buf.byteLength / 12, dv = new DataView(buf), p = new Float32Array(n * 3), m = new Float32Array(n), c = new Float32Array(n * 3);
         for (let i = 0; i < n; i++) { for (let k = 0; k < 3; k++) { p[i * 3 + k] = dv.getInt16(i * 12 + k * 2, true) / 32767; c[i * 3 + k] = dv.getUint8(i * 12 + 8 + k) / 255; } m[i] = dv.getUint16(i * 12 + 6, true) / 4000; }
         const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(p, 3)); g.setAttribute('mag', new THREE.BufferAttribute(m, 1)); g.setAttribute('tint', new THREE.BufferAttribute(c, 3));
         this.stars = new THREE.Points(g, new THREE.ShaderMaterial({ vertexShader: G.starVert, fragmentShader: G.starFrag, uniforms: this.starU, transparent: true, depthTest: false, depthWrite: false, blending: THREE.AdditiveBlending })); this.stars.frustumCulled = false; this.stars.renderOrder = 1; this.far.add(this.stars);
-      }));
+      }).catch(() => { this.starry = false; });
     }
     await Promise.all(jobs); this.envKey = '';
   }
+  private readonly later: (() => Promise<void>)[] = []; private fetching = false; private starry = false;
+  /** Fetches the big maps that are still missing. Call it once the first picture is on. */
+  sharpen(): void { if (this.fetching) return; const f = this.later.shift(); if (!f) return; this.fetching = true; void f().catch(() => undefined).then(() => { this.fetching = false; this.sharpen(); }); }
 
   add(object: THREE.Object3D, position: THREE.Vector3, albedo = 0.45): SpaceObject {
     object.position.set(0, 0, 0); object.updateMatrixWorld(true); const s = new THREE.Box3().setFromObject(object).getBoundingSphere(new THREE.Sphere());

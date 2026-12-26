@@ -119,7 +119,7 @@ export type Want =
   | { t: 'flag'; flag: string; what: string };
 export interface Contract {
   id: Id; title: string; from: string; pay: number; rating: number; brief: string /* 2-5 short lines */; wants: Want[]; /** what each want is called in the pane, same order */ words: string[];
-  until: number | null; needs: number /* rating points to take it */; haggled?: boolean; gives?: { files?: File[]; keys?: Key[] }; story?: string; state: 'offered' | 'taken' | 'done' | 'failed' | 'gone'; advance?: number;
+  /** seconds you have once it is taken (only then `until` is set) */ time?: number; until: number | null; needs: number /* rating points to take it */; haggled?: boolean; gives?: { files?: File[]; keys?: Key[] }; story?: string; state: 'offered' | 'taken' | 'done' | 'failed' | 'gone'; advance?: number;
   /** nodes to mark on the map */ places: Id[];
 }
 export interface Mail { id: Id; at: number; from: string; subject: string; text: string; read: boolean; files?: File[]; replies?: { id: string; text: string }[]; answered?: string }
@@ -155,14 +155,14 @@ export type Action =
   | { t: 'buy'; item: string } | { t: 'burn' } | { t: 'order'; from: number; to: number } /* memory order */;
 
 export type Event =
-  | { t: 'hop'; n: number; of: number } | { t: 'connected'; machine: Id } | { t: 'link-lost'; why: 'shadow' | 'traced' | 'down'; at: Id } | { t: 'hung-up'; /** seconds of trace that were left, null: nobody was looking */ left: number | null; lineLeft: boolean } | { t: 'hanging'; hop: number } | { t: 'patched' } | { t: 'noticed'; at: 0.5 | 0.25 }
+  | { t: 'hop'; n: number; of: number } | { t: 'connected'; machine: Id } | { t: 'link-lost'; why: 'shadow' | 'traced' | 'down'; at: Id } | { t: 'hung-up'; /** seconds of trace that were left, null: nobody was looking */ left: number | null; lineLeft: boolean } | { t: 'hanging'; hop: number } | { t: 'patched'; /** seconds of the trace it cost */ cost?: number } | { t: 'noticed'; at: 0.5 | 0.25 }
   | { t: 'letter'; n: number } | { t: 'opened'; machine: Id } | { t: 'denied' } | { t: 'trace'; machine: Id } | { t: 'done'; task: Running } | { t: 'stopped'; task: Running; why: string }
   | { t: 'body'; machine: Id; key: keyof BodyState } | { t: 'command'; machine: Id; id: string } | { t: 'edited'; file: string }
   | { t: 'located'; how: 'trace' | 'trail' } | { t: 'trail'; at: Id } | { t: 'trail-cold' } | { t: 'arrived' } | { t: 'moved'; to: Id }
   | { t: 'mail'; mail: Id } | { t: 'contract'; contract: Id; state: Contract['state'] } | { t: 'news'; text: string } | { t: 'bought'; item: string } | { t: 'sold'; file: string; for: number } | { t: 'story'; id: string } | { t: 'ending'; which: NonNullable<World['ending']> };
 
 export interface Sight { ok: boolean; /** seconds until it changes */ left: number; blocked?: 'earth' | 'moon' }
-export interface RouteInfo { hops: (Sight & { from: Id; to: Id; delay: number /* light, seconds */ })[]; ok: boolean; left: number; traceTime: number; speed: number; delay: number }
+export interface RouteInfo { hops: (Sight & { from: Id; to: Id; delay: number /* light, seconds */ })[]; ok: boolean; left: number; /** what is really left: shorter where they still look for you */ traceTime: number; /** without that */ full?: number; /** they still look for you: seconds of the trace gone already, and until they stop */ awake?: { gone: number; calm: number }; speed: number; delay: number }
 export interface Item { id: string; name: string; what: string; price: number; rating: number; kind: 'program' | 'hardware'; file?: File; has?: boolean }
 
 /** src/sim/index.ts exports these, all pure except `step` and `act`, which change the world they are given and return what happened. */

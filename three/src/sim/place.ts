@@ -1,5 +1,5 @@
 // Where things are, what sees what, and what a route is worth.
-import { COPY, DELAY, HUNT, RELAYS_MAX, TRACE, WATCH } from './balance';
+import { COPY, DELAY, HUNT, RELAYS_MAX, REMEMBER, TRACE, WATCH } from './balance';
 import type { Body, Id, Machine, Node, Path, RouteInfo, Sight, V2, World } from './types';
 
 export const nodeOf = (w: World, id: Id | null | undefined): Node | undefined => w.nodes.find((n) => n.id === id);
@@ -62,15 +62,21 @@ const own = (w: World, n: Node | undefined): boolean => !!n && (!!n.mine || w.ke
 
 /** What one relay adds to the trace, seconds before the target's own watch. */
 export const depthOf = (w: World, id: Id): number => (machineOf(w, id)?.depth ?? TRACE.hop) + (own(w, nodeOf(w, id)) ? TRACE.mine : 0);
+/** A watched machine that traced you a moment ago goes on where it stopped. The bank does not let you see that. */
+const awake = (w: World, m: Machine | undefined, full: number): { gone: number; calm: number } | undefined => {
+  if (!m || !m.watch || m.quiet || nodeOf(w, m.node)?.mine) return undefined; const t = w.flags[`trace:${m.id}`], calm = REMEMBER - (w.now - Number(w.flags[`traceat:${m.id}`] ?? -1e9));
+  return typeof t === 'number' && calm > 0 ? { gone: Math.min(t, full * 0.9), calm } : undefined;
+};
 export const route = (w: World, nodes: readonly Id[]): RouteInfo => {
   const at = nodes.map((n) => place(w, n)), sides = at.map((p) => side(w, p)), far = span(w);
   const hops = nodes.slice(1).map((to, i) => { const from = nodes[i]!; return { ...sight(w, from, to), from, to, delay: DELAY.near + (DELAY.far - DELAY.near) * Math.min(1, dist(at[i]!, at[i + 1]!) / far) }; });
   const target = nodes.length > 1 ? machineOf(w, nodes.at(-1)) : undefined, last = nodeOf(w, nodes.at(-1)), relays = nodes.slice(1, last?.kind === 'relay' && !target?.watch ? undefined : -1);
   let sum = TRACE.base; for (const r of relays) sum += depthOf(w, r); for (let i = 1; i < nodes.length; i++) if (sides[i] !== sides[i - 1]) sum += TRACE.far;
   const watch = last?.kind === 'relay' && !target?.watch ? 1 : WATCH[target?.watch ?? 1] ?? 1, over = Math.max(0, hops.length - 3);
+  const echo = w.gateway.memory.some((f) => f.program === 'tracer' && (f.v ?? 1) >= 2 && f.part_of === undefined) ? TRACE.echo : 1, full = last?.kind === 'interceptor' ? HUNT.interceptorTrace : sum * watch * echo, still = awake(w, target, full);
   return {
     hops, ok: hops.length > 0 && hops.every((h) => h.ok), left: hops.length ? Math.min(...hops.map((h) => (h.ok ? h.left : 0))) : 0,
-    traceTime: last?.kind === 'interceptor' ? HUNT.interceptorTrace : sum * watch, speed: COPY.rate * w.gateway.dish * (1 - Math.min(COPY.most, COPY.hop * over)), delay: hops.reduce((s, h) => s + h.delay, 0),
+    traceTime: full - (still?.gone ?? 0), full, ...(still ? { awake: still } : {}), speed: COPY.rate * w.gateway.dish * (1 - Math.min(COPY.most, COPY.hop * over)), delay: hops.reduce((s, h) => s + h.delay, 0),
   };
 };
 

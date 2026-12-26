@@ -22,7 +22,7 @@ export const makeSettings: MakePane = (ui) => {
   const two = (r: [string, string][]): HTMLElement => h('dl', {}, ...r.flatMap(([a, b]) => [h('dt', {}, a), h('dd', {}, b)]));
   const el = h('div', { class: 'pg' }, h('div', { class: 'pg-list scroll settings' }, h('div', { class: 'head' }, 'Sound'), slider('all', 'Volume', ''), slider('music', 'Music', ''),
     h('div', { class: 'head' }, 'Picture'), choice('quality', 'Camera', 'Lower it if the picture stutters', [['low', 'LOW'], ['medium', 'MEDIUM'], ['high', 'HIGH']]), choice('scale', 'Text size', '', [[1, '100'], [1.15, '115'], [1.3, '130']]), choice('calm', 'Motion', 'Less: no flashing, no moving panes', [[false, 'FULL'], [true, 'LESS']]),
-    h('div', { class: 'head' }, 'This game'), line('Saved', 'By itself, all the time', copy, again), h('div', { class: 'head' }, 'Keys'), two(KEYS), h('div', { class: 'head' }, 'Sources'), two(SOURCES)));
+    h('div', { class: 'head' }, 'This game'), line('Saved', 'By itself, all the time', copy, again), h('div', { class: 'head' }, 'Keys'), h('dl', { class: 'keys' }, ...KEYS.flatMap(([a, b]) => [h('dt', {}, ...a.split(/\s{2,}/).map((k) => h('kbd', {}, k))), h('dd', {}, b)])), h('div', { class: 'head' }, 'Sources'), two(SOURCES)));
   for (const d of draws) d(); document.documentElement.style.setProperty('--scale', String(s.scale));
   return { el, title: () => 'Settings', update() { const on = sure > performance.now(); cls(again, 'sure', on); text(again, on ? 'CLICK AGAIN TO ERASE THIS GAME' : 'START AGAIN'); cls(copy, 'off', !host.w.copies.length); }, shown: (on) => { if (!on) sure = 0; for (const d of draws) d(); } };
 };

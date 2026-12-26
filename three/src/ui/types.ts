@@ -13,6 +13,9 @@ export interface Ui {
   /** May it be used on this? For the blue hairline: call it for what is on screen when `held` changes. */
   go(page: MiddlePage): void; readonly page: MiddlePage;
   /** Node marked on the map: a contract's place, an address clicked in a log. */ mark(node: Id | null): void; readonly marked: Id | null;
+  /** This is where I want to go: marks it and makes it the end of the route, with the relays that are there already. */ aim(node: Id): void;
+  /** The camera looks there for some seconds, whatever is chosen. */ watch(node: Id | 'self', seconds: number): void;
+  /** Another pane, larger or back, without the player asking for it by hand. */ grow(pane: PaneId, on: boolean): void;
   /** One line that follows the pointer or sits in the bottom bar: exactly what a click will do, or why it cannot. */ hint(s: string | null, tone?: 'plain' | 'no'): void;
   /** Address of a node like 'LU 17.404.3', made from its id. */ address(node: Id): string;
 }

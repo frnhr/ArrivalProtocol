@@ -1,6 +1,6 @@
 // Work between the main contracts. Made from the world as it is: a real machine, a real file, a reason in one line.
 import type { Contract, Id, Machine, Want, World } from '../sim/types';
-import { chance, data, find, mach, pick, put, seen, text } from './kit';
+import { chance, data, find, mach, pick, put, seen, sorted, text } from './kit';
 
 interface Job { title: string; from: string; brief: string; wants: Want[]; words: string[]; base: number; gives?: NonNullable<Contract['gives']>; set?: (w: World) => void }
 type Make = (w: World, m: Machine) => Job | null;
@@ -39,6 +39,8 @@ const DESK_LINES: typeof LINES = [
   ['Rent', 'rent.dat', 'months owed', '4', '0', 'Four months were paid to a clerk who has since left. We are not going to pay them twice.'],
   ['A reading', 'readings.dat', 'dose', '61', '48', 'At fifty they send her home. She has two weeks left on her contract and wants to finish.'],
 ];
+/** From 02:14 to 05:40, when the game begins. */
+const NIGHT = 12360;
 const CLIENTS = ['A LAWYER', 'SMALL ACCOUNTS', 'FAMILY MATTER', 'A MASTER, RETIRED', 'WHARF OFFICE', 'BOX 1140', 'BOX 77', 'A COMPETITOR', 'NIGHT CLERK'] as const;
 const home = (m: Machine): string => (m.folders.find((f) => f.name !== '/sys') ?? m.folders[0])!.name;
 const free = (m: Machine): number => m.capacity - m.folders.reduce((s, f) => s + f.files.reduce((n, x) => n + x.size, 0), 0);
@@ -60,7 +62,7 @@ const KINDS: Make[] = [
   },
   (w, m) => {
     const title = `Who called ${m.name}`; if (!open(w, title)) return null; const from = pick(w, w.nodes.filter((n) => n.kind === 'relay' && n.known)), words = 'signed in, 02:14, no name given';
-    return { title, from: 'OWNER\'S OFFICE', base: 420, brief: `Somebody was in ${m.name} at 02:14 and gave no name.\nRead her LOG. Tell us which relay they came from.`, wants: [{ t: 'told', key: 'relay', value: from.name, ask: 'Name of the relay' }], words: ['Name the relay'], set: () => { m.log = m.log.filter((l) => l.text !== words); m.log.push(seen(w.now - 12000, from.id, words)); } };
+    return { title, from: 'OWNER\'S OFFICE', base: 420, brief: `Somebody was in ${m.name} at 02:14 and gave no name.\nRead her LOG. Tell us which relay they came from.`, wants: [{ t: 'told', key: 'relay', value: from.name, ask: 'Name of the relay' }], words: ['Name the relay'], set: () => { m.log = m.log.filter((l) => l.text !== words); m.log.push(seen(Math.floor((w.now + NIGHT) / 86400) * 86400 - NIGHT, from.id, words)); sorted(m); } };
   },
 ];
 /** Who can be asked for, and from which rating on. */
@@ -75,3 +77,20 @@ export const generate = (w: World): Contract | null => {
   const pay = Math.round((j.base + 130 * m.watch + 200 * m.lock + 60 * m.breakLevel + from * 14) * (0.75 + chance(w) * 0.2) / 10) * 10;
   return { id: `g${w.nextId++}`, title: j.title, from: j.from, pay, rating: m.watch >= 2 || m.lock ? 2 : 1, brief: j.brief, wants: j.wants, words: j.words, until: w.now + 2400 + Math.floor(chance(w) * 2400), needs: from, state: 'offered', places: [id], ...(j.gives ? { gives: j.gives } : {}) };
 };
+
+/** The ladder: real work the board already has, one job for every step above yours. It waits, without a time limit, until you may take it. */
+const STEPS: readonly (readonly [number, readonly Id[]])[] = [[1, ['osprey', 'gannet', 'brightwater']], [4, ['marlene', 'olga', 'gannet']], [9, ['paloma', 'hammerfest']], [16, ['lark']], [26, ['threshold', 'shackleton']], [40, ['settlement']]];
+const QUIET = [0, 1, 2, 5] as const; // nothing here needs a part of the ship that the story may have taken by then
+export const ladder = (w: World): void => {
+  const keep = w.rng, no = story(w), busy = (id: Id): boolean => w.contracts.some((c) => (c.state === 'offered' || c.state === 'taken') && c.places.includes(id));
+  for (const [needs, ids] of STEPS) {
+    if (needs <= w.rating || w.contracts.some((c) => !c.story && c.state === 'offered' && c.needs === needs)) continue;
+    const list = ids.filter((id) => !no.has(id) && !busy(id) && mach(w, id) && !mach(w, id)!.down); if (!list.length) continue;
+    const id = pick(w, list), m = mach(w, id)!; let j: Job | null = null; for (let i = 0; i < 6 && !j; i++) j = KINDS[pick(w, QUIET)]!(w, m); if (!j) continue; j.set?.(w);
+    const pay = Math.round((j.base + 130 * m.watch + 200 * m.lock + 60 * m.breakLevel + needs * 14) * 0.9 / 10) * 10, n = Number(w.flags.rung ?? 0) + 1; w.flags.rung = n;
+    w.contracts.push({ id: `r${n}`, title: j.title, from: j.from, pay, rating: m.watch >= 2 || m.lock ? 2 : 1, brief: j.brief, wants: j.wants, words: j.words, until: null, needs, state: 'offered', places: [id] });
+  }
+  w.rng = keep;
+};
+/** Work that has come within reach: from now on it closes like any other, and its address is on the map. */
+export const reached = (w: World): Contract[] => w.contracts.filter((c) => !c.story && c.state === 'offered' && c.until === null && c.needs <= w.rating);

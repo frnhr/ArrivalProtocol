@@ -102,3 +102,21 @@
 /* the middle page in the small place, while the camera has the middle */
 .page { overflow: hidden; } .p-middle > .p-body { container: mid / size; }
 @container mid (max-height: 380px) { .r-head { padding: 4px 14px; align-items: center; } .remote h1 { font-size: calc(15px * var(--scale)); } .r-name { display: flex; gap: 10px; align-items: baseline; } .r-side { display: flex; gap: 10px; align-items: center; } .guards { margin: 0; } .hop { height: calc(32px * var(--scale)); padding: 2px 7px; } .r-tabs { padding-top: 5px; } .r-tab { height: calc(22px * var(--scale)); } .sg-box { margin: 0 auto; } .sg-row { margin-bottom: 6px; } .names .name { padding: 1px 10px; } .lock { height: 40cqh; } .sg-act { min-height: 0; } .break-line { min-height: calc(22px * var(--scale)); } .h-state { display: none; } .helm { padding: 6px 14px; } .cmd { min-height: calc(40px * var(--scale)); } .f-room { display: none; } }
+
+/* money that moves; a page of the gateway under its list */
+.topbar b.up { color: var(--good); } .topbar b.down { color: var(--warn); }
+.roomy .mem-list { flex: 0 0 auto; max-height: 60%; padding-bottom: 6px; } .roomy .mem-more { flex: 1 1 0; max-height: none; } .roomy .more-top { margin-bottom: 5px; }
+.spec { display: flex; align-items: baseline; gap: 6px; line-height: 1.62; white-space: nowrap; } .spec i { flex: 1; border-bottom: 1px dotted #223853; transform: translateY(-3px); } .spec b { font-weight: 400; color: var(--text); }
+/* chosen rows carry a bar at the left; pressing answers at once */
+.row.sel { box-shadow: inset 2px 0 var(--act2); animation: chosen .16s linear; } @keyframes chosen { 0% { background: #3f7fe0; } } .btn:active:not(.off):not([disabled]), .bottombar nav button:active, .r-tab:active:not(.off), .sp:active { transform: translateY(1px); } .btn.go:active:not(.off) { background: #123a7e; }
+#desk :is(.btn, .r-tab, .sp, .cut, .opt, nav button):focus-visible { outline: 2px solid var(--act2); outline-offset: -2px; } .bottombar nav button { position: relative; } .bottombar nav button.sel::before { content: ''; position: absolute; left: 0; right: 0; top: -1px; height: 2px; background: #8fbcff; animation: tab .12s linear; } @keyframes tab { from { transform: scaleX(.2); } }
+.calm .row.sel, .calm .bottombar nav button.sel::before { animation: none; }
+/* with the eraser in hand your own line comes first, the others stay quiet */
+.log-row.target:not(.mine) { outline-color: #274468; } .log-row.target.mine { outline: 2px solid #b9d5ff; outline-offset: -2px; background: #1f4a92; animation: here .9s steps(2) 3; } @keyframes here { 50% { background: #2b63c0; } } .log-row.target.mine:hover { background: #2b63c0; } .log-row.blank > .grow { color: var(--faint); }
+.tight.roomy .mem-more { display: grid; grid-template-columns: 1fr 1fr; gap: 0 14px; align-content: start; } .tight.roomy .mem-more > :not(.spec), .tight.roomy .spec.wide { grid-column: 1 / -1; } .tight.roomy .mem-more p { margin: 2px 0; line-height: 1.35; }
+.map.small.linked .map-dock:has(.say:empty) { display: none; }
+.lock.busy.typing .band::after { display: none; }
+
+/* the eraser over a file deletes it: that must not look like any other place to drop something */
+.target.danger { outline-color: #a8413a; } .target.danger:hover { background: #5a1c1a; outline: 2px solid var(--red); color: #fff; }
+.mem-more .line { height: auto; min-height: calc(24px * var(--scale)); align-items: baseline; padding-top: 3px; padding-bottom: 3px; } .mem-more .line .v { line-height: 1.35; white-space: normal; height: auto; }

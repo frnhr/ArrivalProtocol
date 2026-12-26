@@ -8,6 +8,7 @@ import { load, loadSettings, save, saveSettings } from './app/save';
 import type { Host } from './app/types';
 import type { Action, Event, World } from './sim/types';
 
+/** `hold` stops the clock while a script thinks. */ const dev = { hold: false };
 const root = document.getElementById('desk')!;
 const canvas = document.createElement('canvas'); canvas.className = 'feed-canvas';
 const settings = loadSettings(), feed = createFeed(canvas), sound = createSound();
@@ -35,7 +36,7 @@ const frame = (now: number): void => {
 };
 /** Small steps, so that nothing is skipped at speed 60. */
 const tick = (real: number): void => {
-  if (w.ending) return;
+  if (w.ending || dev.hold) return;
   let left = real * w.speed;
   while (left > 1e-6) { const d = Math.min(0.25, left); left -= d; const was = w.speed; hear(sim.step(w, d)); if (w.speed < was) break; }
   if (dirty > 0 && (dirty -= real) <= 0) save(w);
@@ -43,4 +44,4 @@ const tick = (real: number): void => {
 requestAnimationFrame(frame);
 addEventListener('pagehide', () => save(w)); setInterval(() => save(w), 10000);
 // For tests and dev pages: ?dev shows it on window.
-if (new URLSearchParams(location.search).has('dev')) Object.assign(window, { host, tick, desk });
+if (new URLSearchParams(location.search).has('dev')) Object.assign(window, { host, tick, desk, dev });

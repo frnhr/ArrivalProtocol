@@ -1,8 +1,8 @@
 // The rules. `create`, `step` and `act` change the world they are given; everything else only reads it.
-import { BLOCKS, BYPASS, COPY, CREDIT_LINE, CREW_FIX, DECODE, DELETE, DIAL, HAGGLE, HOLD, HUNT, LETTER, MASK, MASK_WATCH, NEW_PASSWORD, NOTICE, PATCH, PRICE, RATINGS, RELAYS_MAX, REMEMBER, START, TRAIL, WIPE, ratingName } from './balance';
-import { body, driver, file as makeFile, folder as makeFolder, logEntry, machine as makeMachine, mail as makeMail, newId, node as makeNode, program as makeProgram, rnd, using } from './make';
+import { BLOCKS, BYPASS, COPY, CREDIT_LINE, CREW_FIX, DECODE, DELETE, DIAL, HAGGLE, HOLD, HUNT, LETTER, MASK, MASK_LEAST, MASK_WATCH, NEW_PASSWORD, NOTICE, PATCH, PRICE, RATINGS, RELAYS_MAX, REMEMBER, START, TRAIL, WIPE, ratingName } from './balance';
+import { body, driver, file as makeFile, folder as makeFolder, logEntry, machine as makeMachine, mail as makeMail, newId, node as makeNode, program as makeProgram, rnd, snapshot, using } from './make';
 import { dist, findRoute, machineOf, mayRelay, nodeOf, place, route, sight } from './place';
-import type { Action, Command, Contract, Event, File, Folder, Id, Item, Link, LogEntry, Machine, Program, Running, Sim, Story, Task, Trail, V2, World } from './types';
+import type { Action, Command, Contract, Event, File, Folder, Id, Item, Link, LogEntry, Machine, Program, RouteInfo, Running, Sim, Story, Task, Trail, V2, World } from './types';
 
 const START_DATE = Date.UTC(2093, 5, 11, 5, 40);
 export const date = (w: World, at = w.now): string => new Date(START_DATE + Math.floor(at) * 1000).toISOString().slice(0, 19).replace('T', ' ');
@@ -43,24 +43,36 @@ const aim = (w: World, f: File): { id: Id; at: (t: number) => V2; r: number } | 
 };
 
 /** Blocks a machine gives you when you move in: what is free there, and never less than a small gateway needs. */
-const roomAt = (m: Machine): number => Math.max(BLOCKS[0] - 4, m.capacity - filesOf(m).filter((f) => f.name !== 'operator.bak').reduce((s, f) => s + f.size, 0));
+const roomAt = (m: Machine): number => Math.max(BLOCKS[0] - 4, m.capacity - filesOf(m).filter((f) => f.name !== 'operator.bak' && f.kind !== 'program').reduce((s, f) => s + f.size, 0));
+/** Who comes along: you, then the programs you uploaded, then the rest of your memory as it is ordered, while there is room. */
+const packing = (w: World, m: Machine): { take: File[]; stay: File[] } => {
+  const room = roomAt(m), sent = filesOf(m).filter((f) => f.kind === 'program' && whole(f)), old = [...w.gateway.memory].sort((a, b) => Number(!!b.inUse) - Number(!!a.inUse)), take: File[] = [], stay: File[] = []; let n = 0;
+  for (const f of [...old.filter((x) => x.inUse), ...sent, ...old.filter((x) => !x.inUse)]) {
+    if (f.program && whole(f) && take.some((x) => x.program === f.program && (x.v ?? 1) >= (f.v ?? 1))) continue; // twice the same
+    if (n + f.size <= room) { take.push(f); n += f.size; } else if (!stay.some((x) => x.name === f.name)) stay.push(f);
+  }
+  return { take, stay };
+};
+const names = (fs: readonly File[]): string => (fs.length > 3 ? `${fs.slice(0, 3).map((f) => f.name).join(', ')} and ${fs.length - 3} more` : fs.map((f) => f.name).join(', '));
 
 export const commands = (w: World, m: Machine): Command[] => {
   const out: Command[] = [], b = m.body, taken = helmTaken(m) ? 'arrival.sys has the helm' : null;
   const add = (part: NonNullable<File['part']>, id: string, label: string, note: string, no: string | null = null): void => { out.push({ id, label, part, ok: !taken && !no, note: taken ?? no ?? note }); };
+  const still = m.holding ? 'Wait until she is steady' : 'Tumbling. Hold her first';
   if (hasDriver(m, 'gyro')) add('gyro', 'gyro', 'gyro HOLD', 'Stops the tumble in about 12 s', m.holding ? 'Holding' : b.tumble <= 0.01 ? 'Already steady' : null);
   if (hasDriver(m, 'engine')) {
-    const no = b.engine ? 'Engine is running' : b.tumble > 0.15 ? 'Tumbling. Hold her first' : null, list = courses(m);
+    const no = b.engine ? 'Engine is running' : b.tumble > 0.15 ? still : null, list = courses(m);
     for (const f of list) add('engine', `engine:${f.id}`, `engine RUN ${f.name}`, `Burns for ${aim(w, f) ? f.lines!.find((l) => /^(course|to|dest|destination|target|port)$/i.test(l.key.trim()))!.value : 'the course in this file'}`, no);
     if (!list.length) add('engine', 'engine', 'engine RUN', '', 'No course file aboard');
   }
   if (hasDriver(m, 'bay')) add('bay', 'bay', b.bay === 'open' ? 'bay door SHUT' : 'bay door OPEN', b.bay === 'open' ? 'Shuts the bay' : b.cargo ? `${b.cargo} containers aboard` : 'The bay is empty');
   if (hasDriver(m, 'lights')) add('lights', 'lights', b.lights ? 'lights OFF' : 'lights ON', b.lights ? 'All lamps off' : 'All lamps on');
-  if (hasDriver(m, 'panels')) add('panels', 'panels', b.panels === 'open' ? 'panels FOLD' : 'panels OPEN', b.panels === 'open' ? 'Folds the solar panels' : 'Opens the solar panels', b.tumble > 0.15 ? 'Tumbling. Hold her first' : null);
+  if (hasDriver(m, 'panels')) add('panels', 'panels', b.panels === 'open' ? 'panels FOLD' : 'panels OPEN', b.panels === 'open' ? 'Folds the solar panels' : 'Opens the solar panels', b.tumble > 0.15 ? still : null);
   if (hasDriver(m, 'clamps')) add('clamps', 'clamps', 'clamps RELEASE', 'Lets go of what is docked', b.dockedTo ? null : 'Nothing is docked');
   if (hasDriver(m, 'radio')) add('radio', 'radio', 'transmitter OFF', 'Silences her. Your link goes too');
   const copy = w.copies.find((c) => c.machine === m.id) && filesOf(m).find((f) => f.name === 'operator.bak' && whole(f));
-  if (copy) out.push({ id: 'wake', label: 'WAKE HERE', part: 'radio', ok: m.node !== w.gateway.node, note: `You move here. ${roomAt(m)} blocks for you. The gateway is left behind` });
+  const stay = copy ? packing(w, m).stay : [];
+  if (copy) out.push({ id: 'wake', label: 'WAKE HERE', part: 'radio', ok: m.node !== w.gateway.node, note: `You move here. ${roomAt(m)} blocks for you. ${stay.length ? `No room for ${names(stay)}` : 'All your files fit'}` });
   return out;
 };
 
@@ -267,7 +279,7 @@ const finish = (w: World, r: Running, es: Event[]): void => {
     case 'upload': {
       const f = mem(w, r.file), d = f && m && targetFolder(m, r.folder, f); if (!f || !m || !d) break; const self = f.name === 'operator' && f.inUse, c: File = { ...structuredClone(f), id: newId('f') }; delete c.inUse;
       if (self) { c.name = 'operator.bak'; c.date = date(w).slice(0, 16); } d.files = d.files.filter((x) => x.name !== c.name); d.files.push(c); arrivedFile(m, c); say(w, `${c.name} is on ${m.name}`);
-      if (self) { const s = { ...w, copies: [], link: null, running: [], hunt: null, trails: [], later: [], speed: 1 as const }; w.copies = [...w.copies.filter((x) => x.machine !== m.id), { machine: m.id, at: w.now, world: JSON.stringify(s) }].slice(-3); } break;
+      if (self) snapshot(w, m.id); break;
     }
     case 'delete': {
       if (r.machine === null) { const f = mem(w, r.file); w.gateway.memory = w.gateway.memory.filter((x) => x.id !== r.file); if (f) say(w, `${f.name} deleted`); break; }
@@ -280,7 +292,7 @@ const finish = (w: World, r: Running, es: Event[]): void => {
   es.push({ t: 'done', task: r });
 };
 const enter = (w: World, m: Machine, user: string, es: Event[]): void => {
-  const l = w.link!, a = m.accounts.find((x) => x.user === user)!; l.user = user; l.rights = a.rights; const e = mineLeft(w, l); if (e && e.text !== '[line removed]') e.text = `Signed in as ${user}`; if (l.page === 'signin' || l.page === 'notice') { l.page = 'files'; l.folder ??= m.folders[0]?.name ?? null; } es.push({ t: 'opened', machine: m.id });
+  const l = w.link!, a = m.accounts.find((x) => x.user === user)!; l.user = user; l.rights = a.rights; const e = mineLeft(w, l); if (e && e.text !== '[line removed]') { e.text = `Signed in as ${user}`; e.at = w.now; } if (l.page === 'signin' || l.page === 'notice') { l.page = 'files'; l.folder ??= m.folders[0]?.name ?? null; } es.push({ t: 'opened', machine: m.id });
 };
 
 const run = (w: World, t: Task): Running => { const r = { ...t, id: newId('r'), progress: 0, share: 1, left: 0 } as Running; w.running.push(r); r.left = left(w, r); return r; };
@@ -296,12 +308,12 @@ const work = (w: World, r: Running): number => {
 };
 const holds = (r: Running): boolean => r.t === 'mask' || r.t === 'bypass';
 const overLink = (r: Running): boolean => r.t === 'copy' || r.t === 'upload';
-const rate = (w: World, r: Running): number => {
-  if (r.t === 'bypass') return 1; if (r.t === 'mask') return 0; if (w.link?.hanging && remote(r)) return 0;
+const rate = (w: World, r: Running, still = true): number => {
+  if (r.t === 'bypass') return 1; if (r.t === 'mask') return 0; if (still && w.link?.hanging && remote(r)) return 0;
   const like = w.running.filter((x) => !holds(x) && overLink(x) === overLink(r)), sum = like.reduce((s, x) => s + x.share, 0); if (!sum) return 0;
   const all = overLink(r) ? (w.link ? route(w, w.link.route).speed : 0) : w.gateway.cpu * (1 - w.running.reduce((s, x) => s + (x.t === 'mask' ? HOLD.mask : x.t === 'bypass' ? HOLD.bypass : 0), 0)); return (all * r.share) / sum;
 };
-const left = (w: World, r: Running): number => { if (r.t === 'mask') return w.link?.masked ?? 0; const k = rate(w, r); return k > 0 ? ((1 - r.progress) * work(w, r)) / k : 9999; };
+const left = (w: World, r: Running): number => { if (r.t === 'mask') return w.link?.masked ?? 0; const k = rate(w, r, false); return k > 0 ? ((1 - r.progress) * work(w, r)) / k : 9999; };
 
 const stepTasks = (w: World, dt: number, es: Event[]): void => {
   const m = linked(w), rates = new Map(w.running.map((r) => [r.id, rate(w, r) / Math.max(ONCE, work(w, r))]));
@@ -327,13 +339,13 @@ const stepLink = (w: World, dt: number, es: Event[]): void => {
     if (l.up === n) {
       const all = machineOf(w, 'registry'); if (all && all !== m) addLog(all, logEntry({ at: w.now, from: l.route[n - 1]!, text: `${nodeOf(w, l.route[0])?.name} to ${nodeOf(w, l.route[n])?.name}` })); // nobody reads it
       m.body.dish = true; l.rights = mine(w, m) ? 'admin' : m.open ? 'user' : 'none'; l.page = l.rights === 'none' ? 'signin' : m.folders.length ? 'files' : 'notice'; l.folder = m.folders[0]?.name ?? null; es.push({ t: 'connected', machine: m.id }); say(w, `Connected to ${m.name}`);
-      const t = w.flags[`trace:${m.id}`], since = w.now - Number(w.flags[`traceat:${m.id}`] ?? -1e9); if (typeof t === 'number' && since < REMEMBER && watched(w, m)) startTrace(w, l, m, es, Math.min(t, l.traceTime * 0.9));
+      const t = w.flags[`trace:${m.id}`], since = w.now - Number(w.flags[`traceat:${m.id}`] ?? -1e9); if (typeof t === 'number' && since < REMEMBER && watched(w, m)) { startTrace(w, l, m, es, Math.min(t, l.traceTime * 0.9)); if (l.trace !== null) say(w, `${m.name} still looks for you. ${(l.traceTime - l.trace).toFixed(0)} s left`, 'bad'); }
     }
     return;
   }
   const info = route(w, l.route), bad = info.hops.findIndex((h) => !h.ok);
   if (l.hanging) { if (bad < 0) l.hanging = null; else if ((l.hanging.left -= dt) <= 0) return lose(w, 'shadow', l.route[l.hanging.hop + (l.hanging.hop + 1 < n ? 1 : 0)]!, es); }
-  else if (bad >= 0) { l.hanging = { hop: bad, left: PATCH.time }; es.push({ t: 'hanging', hop: bad }); say(w, 'The link hangs. Patch it with another relay', 'bad'); }
+  else if (bad >= 0) { l.hanging = { hop: bad, left: PATCH.time }; es.push({ t: 'hanging', hop: bad }); say(w, 'The link hangs. Patch it with another relay, it costs a quarter of the trace', 'bad'); }
   if (l.masked > 0 && (l.masked -= dt) <= 0) { l.masked = 0; w.running = w.running.filter((r) => { if (r.t === 'mask') es.push({ t: 'stopped', task: r, why: 'The mask is used up' }); return r.t !== 'mask'; }); if (l.acted) startTrace(w, l, m, es); }
   if (l.quiet !== undefined) { l.quiet += dt; if (l.quiet >= l.traceTime) caught(w, m, es); return; }
   if (l.trace === null) return; const was = 1 - l.trace / l.traceTime; l.trace += dt; const now = 1 - l.trace / l.traceTime; for (const at of NOTICE) if (was > at && now <= at) es.push({ t: 'noticed', at }); if (now <= 0) caught(w, m, es);
@@ -371,19 +383,20 @@ const stepBodies = (w: World, dt: number, es: Event[]): void => {
     if (n?.path.t === 'transfer' && w.now >= n.path.end) { if (n.path.then) n.path = n.path.then; else if (!b.lost) { const moon = w.bodies.find((x) => x.id === 'moon'); setBody(m, 'lost', moon && dist(n.path.to, moon.at) < moon.r * 1.15 ? 'moon' : 'gone', es); m.down = true; } }
   }
 };
+/** The copy that wakes is told what it has missed. */
+const remember = (w: World, c: World['copies'][number]): World['copies'][number] => { const x = JSON.parse(c.world) as World; x.flags['woke:at'] = w.now; x.flags['woke:lost'] = Number(w.flags.done ?? 0) - Number(x.flags.done ?? 0); return { ...c, world: JSON.stringify(x) }; };
 const stepHunt = (w: World, es: Event[]): void => {
   const h = w.hunt; if (!h) return; const m = hunter(w); if (!m) return;
   if (m.loose && !w.flags[`slowed:${m.id}`]) { w.flags[`slowed:${m.id}`] = true; h.arrival += HUNT.tumble; fly(w, m.node, h.arrival); say(w, `${nodeOf(w, m.node)!.name} is tumbling. ${secs(h.arrival - w.now)} left`, 'good'); }
   if (w.now < h.arrival) return; if (m.loose || !hasDriver(m, 'clamps')) { h.arrival = w.now + 30; fly(w, m.node, h.arrival); return; } // she cannot hold on to anything yet
-  m.body.dockedTo = w.gateway.node; if (w.link) endLink(w, es); w.hunt = null; w.ending = 'taken'; es.push({ t: 'arrived' }, { t: 'ending', which: 'taken' });
+  m.body.dockedTo = w.gateway.node; if (w.link) endLink(w, es); w.hunt = null; w.ending = 'taken'; w.copies = w.copies.map((c) => remember(w, c)); es.push({ t: 'arrived' }, { t: 'ending', which: 'taken' });
 };
 
 const wake = (w: World, m: Machine, es: Event[]): void => {
-  const l = w.link!, old = w.gateway; for (const f of m.folders) f.files = f.files.filter((x) => x.name !== 'operator.bak'); w.copies = w.copies.filter((c) => c.machine !== m.id); l.acted = false; endLink(w, es); w.running = []; w.lastRoute = []; w.plan = [];
-  const room = roomAt(m), memory: File[] = []; let n = 0; for (const f of [...old.memory].sort((a, b) => Number(!!b.inUse) - Number(!!a.inUse))) if (n + f.size <= room) { memory.push(f); n += f.size; }
-  const lost = old.memory.length - memory.length; w.gateway = { node: m.node, memory, blocks: room, cpu: Math.max(1, old.cpu - 1), dish: Math.max(1, old.dish - 1), propellant: 1, radar: false, router: old.router, upgrades: [] };
-  const o = nodeOf(w, m.node)!; o.mine = true; m.down = false; m.log = m.log.filter((e) => !e.mine);
-  w.hunt = null; const p = hunter(w); if (p) p.watch = 3; es.push({ t: 'moved', to: m.node }); say(w, `You are on ${m.name}.${lost ? ` ${lost} files stayed behind` : ''}`, 'good');
+  const l = w.link!, old = w.gateway, room = roomAt(m), { take: memory, stay } = packing(w, m); for (const f of m.folders) f.files = f.files.filter((x) => x.name !== 'operator.bak' && x.kind !== 'program'); w.copies = w.copies.filter((c) => c.machine !== m.id); l.acted = false; endLink(w, es); w.running = []; w.lastRoute = []; w.plan = [];
+  w.gateway = { node: m.node, memory, blocks: room, cpu: Math.max(1, old.cpu - 1), dish: Math.max(1, old.dish - 1), propellant: 1, radar: false, router: old.router, upgrades: [] };
+  const o = nodeOf(w, m.node)!, left = nodeOf(w, old.node); o.mine = true; if (left) left.kind = 'satellite'; o.kind = 'gateway'; if (w.hunt) w.flags['boat-docks'] = w.hunt.arrival; else delete w.flags['boat-docks']; m.down = false; m.log = m.log.filter((e) => !e.mine);
+  w.hunt = null; const p = hunter(w); if (p) p.watch = 3; es.push({ t: 'moved', to: m.node }); say(w, `You are on ${m.name}.${stay.length ? ` Left behind: ${names(stay)}` : ''}`, 'good');
 };
 const command = (w: World, m: Machine, id: string, es: Event[]): void => {
   const c = commands(w, m).find((x) => x.id === id || x.id.split(':')[0] === id)!, b = m.body; if (c.id === 'wake') return wake(w, m, es); provoke(w, m, es); es.push({ t: 'command', machine: m.id, id: c.id }); say(w, `${m.name}: ${c.label}`);
@@ -406,20 +419,22 @@ const use = (w: World, a: Extract<Action, { t: 'use' }>, es: Event[]): void => {
   if (on.t === 'password') { provoke(w, m!, es); run(w, { t: 'break', machine: m!.id, user: on.user, letters: '_'.repeat(m!.accounts.find((x) => x.user === on.user)!.pass.length), program: p.id }); return; }
   if (p.program === 'trail') { const list = on.t === 'entry' ? m!.log.filter((e) => e.id === on.entry) : m!.log; for (const e of list) { const n = nodeOf(w, e.from); if (n && !e.mine) { if (!n.known) say(w, `New address: ${n.name}`, 'good'); n.known = true; } } return; }
   if (on.t === 'entry') { provoke(w, m!, es); run(w, { t: 'wipe', machine: m!.id, entry: on.entry, program: p.id }); return; }
-  if (p.program === 'mask') { const v = p.v ?? 1; w.link!.masked = Math.max(8, MASK[Math.min(5, v) as 1] - MASK_WATCH * m!.watch); } else provoke(w, m!, es);
+  if (p.program === 'mask') { const v = p.v ?? 1; w.link!.masked = Math.max(MASK_LEAST, MASK[Math.min(5, v) as 1] - MASK_WATCH * m!.watch); } else provoke(w, m!, es);
   run(w, { t: p.program as 'mask' | 'bypass', machine: m!.id, program: p.id });
 };
+const fullTrace = (r: RouteInfo): number => { const t = r.full ?? r.traceTime; return Number.isFinite(t) ? t : 0; };
 const apply = (w: World, a: Action, es: Event[]): void => {
   const m = linked(w), l = w.link, g = w.gateway;
   switch (a.t) {
     case 'speed': w.speed = a.speed; break;
     case 'plan': w.plan = [...a.route]; break; case 'auto': w.plan = findRoute(w, a.to, a.how ?? 'short')!; break; case 'last': w.plan = [...w.lastRoute]; break;
-    case 'connect': { const r = [...w.plan], t = machineOf(w, r.at(-1))!, info = route(w, r); w.speed = 1; w.link = { route: r, up: 0, dialling: 0, machine: t.id, page: 'notice', hanging: null, folder: null, openFile: null, user: null, rights: 'none', trace: null, traceTime: Number.isFinite(info.traceTime) ? info.traceTime : 0, masked: 0, entries: [null] }; break; }
-    case 'hangup': { const t = l!.trace, lineLeft = leavesTrail(w, l!), rest = t === null ? null : Math.max(0, l!.traceTime - t); endLink(w, es); es.push({ t: 'hung-up', left: rest, lineLeft }); say(w, rest === null ? 'Link cut' : `Link cut, ${rest.toFixed(1)} s left`, 'good'); break; }
+    case 'connect': { const r = [...w.plan], t = machineOf(w, r.at(-1))!, info = route(w, r); w.speed = 1; w.link = { route: r, up: 0, dialling: 0, machine: t.id, page: 'notice', hanging: null, folder: null, openFile: null, user: null, rights: 'none', trace: null, traceTime: fullTrace(info), masked: 0, entries: [null] }; break; }
+    case 'hangup': { const t = l!.trace, lineLeft = leavesTrail(w, l!), rest = t === null ? null : Math.max(0, l!.traceTime - t); endLink(w, es); es.push({ t: 'hung-up', left: rest, lineLeft }); say(w, rest === null ? 'Link cut' : `Link cut, ${rest.toFixed(1)} s left. They look out for you for ${REMEMBER / 60} minutes`, 'good'); break; }
     case 'patch': {
       const r = patches(w, l!, a.relay)!, old = new Map(l!.route.map((id, i) => [id, l!.entries![i] ?? null])), i = r.indexOf(a.relay), at = machineOf(w, a.relay); let e: LogEntry | null = null; if (at) addLog(at, (e = logEntry({ at: w.now, from: r[i - 1]!, text: 'Connection', mine: true })));
-      l!.entries = r.map((id) => (id === a.relay ? e?.id ?? null : old.get(id) ?? null)); l!.route = r; l!.up = r.length - 1; l!.hanging = null; const t = route(w, r).traceTime; l!.traceTime = Number.isFinite(t) ? t : 0; es.push({ t: 'patched' });
-      if (l!.trace !== null) l!.trace += l!.traceTime * PATCH.trace; if (l!.quiet !== undefined) l!.quiet += l!.traceTime * PATCH.trace; break;
+      l!.entries = r.map((id) => (id === a.relay ? e?.id ?? null : old.get(id) ?? null)); l!.route = r; l!.up = r.length - 1; l!.hanging = null; const was = l!.trace === null ? 0 : l!.traceTime - l!.trace; l!.traceTime = fullTrace(route(w, r));
+      if (l!.trace !== null) l!.trace += l!.traceTime * PATCH.trace; if (l!.quiet !== undefined) l!.quiet += l!.traceTime * PATCH.trace;
+      const cost = l!.trace === null ? 0 : Math.max(0, was - (l!.traceTime - l!.trace)); es.push({ t: 'patched', cost }); say(w, `Patched through ${nodeOf(w, a.relay)!.name}.${cost >= 0.5 ? ` It cost ${cost.toFixed(0)} s` : ''}`); break;
     }
     case 'sell': { const f = mem(w, a.file)!; w.credits += f.worth!; w.flags[`sold:${f.origin ?? ''}:${f.name}`] = true; g.memory = g.memory.filter((x) => x !== f); es.push({ t: 'sold', file: f.name, for: f.worth! }); say(w, `${f.name} sold, ${f.worth}`, 'good'); break; }
     case 'pay': { const n = Math.floor(Math.min(a.amount, w.credits, w.debt)); w.credits -= n; w.debt -= n; say(w, w.debt ? `Paid ${n}. ${w.debt} to go` : 'The debt is paid', 'good'); break; }
@@ -462,18 +477,34 @@ const apply = (w: World, a: Action, es: Event[]): void => {
 
 /** The bank's own line about you. What is written there is there, up to what nobody checks. */
 const credit = (w: World, n: { value: string }, was: number): void => { const now = Math.max(0, Math.min(CREDIT_LINE, Math.floor(Number(n.value)))); n.value = String(now); w.credits = Math.max(0, w.credits + now - was); say(w, `Credit line ${now}`, 'good'); };
-const LOUD = new Set<Event['t']>(['mail', 'located', 'trail', 'trail-cold', 'arrived', 'contract', 'story', 'ending', 'link-lost', 'moved', 'news']);
-const deliver = (w: World, es: Event[]): void => { for (const e of es) if (e.t === 'news' && w.news.at(-1)?.text !== e.text) w.news.push({ at: w.now, text: e.text }); if (w.speed > 1 && es.some((e) => LOUD.has(e.t))) w.speed = 1; };
+/** Why fast time ends: a reason to show, '' where the line that is there says it already, null: it does not. */
+const loud = (w: World, e: Event): string | null => {
+  switch (e.t) {
+    case 'mail': return `mail from ${w.mail.find((m) => m.id === e.mail)?.from ?? 'somebody'}`;
+    case 'located': case 'trail-cold': case 'arrived': case 'story': case 'ending': case 'link-lost': case 'moved': return '';
+    case 'trail': { const t = w.trails.find((x) => x.route[x.at + 1] === e.at), name = nodeOf(w, e.at)?.name; return !t ? '' : t.at === t.route.length - 2 ? `somebody reads your line at ${name}` : t.at === 1 ? `they are at ${name}, one relay from you` : null; }
+    case 'contract': { const c = w.contracts.find((x) => x.id === e.contract); return e.state === 'gone' ? null : e.state !== 'offered' ? '' : c && c.needs <= w.rating && (c.story || !w.contracts.some((x) => x !== c && x.state === 'offered' && x.needs <= w.rating)) ? `new on the BOARD, ${c.title}` : null; }
+    default: return null;
+  }
+};
+const slow = (w: World, reason: string): void => { if (w.speed <= 1) return; w.speed = 1; if (reason) say(w, `Speed 1: ${reason}`); };
+const deliver = (w: World, es: Event[]): void => {
+  for (const e of es) { if (e.t === 'news' && w.news.at(-1)?.text !== e.text) w.news.push({ at: w.now, text: e.text }); if (e.t === 'contract' && e.state === 'offered' && w.speed <= 1) { const c = w.contracts.find((x) => x.id === e.contract); if (c?.story) say(w, `New on the BOARD: ${c.title}`, 'good'); } }
+  if (w.speed > 1) { const why = es.map((e) => loud(w, e)).filter((x) => x !== null); if (why.length) slow(w, why.includes('') ? '' : why[0]!); }
+};
+/** The hop of the planned route that is out of sight now. */
+const shut = (w: World): { from: Id; to: Id } | undefined => (w.speed > 1 && !w.link && w.plan.length > 1 ? route(w, w.plan).hops.find((h) => !h.ok) : undefined);
 const act = (w: World, a: Action): Event[] => {
   const es: Event[] = []; using(w); try { if (why(w, a) !== null) return []; apply(w, a, es); for (const r of w.running) r.left = left(w, r); es.push(...story.after(w, es)); deliver(w, es); } catch (e) { if (typeof console !== 'undefined') console.error('act', a.t, e); } return es;
 };
 const step = (w: World, dt: number): Event[] => {
   const es: Event[] = []; if (w.ending || dt <= 0) return es; using(w);
   try {
-    w.now += dt; if (w.later.some((x) => x.at <= w.now)) { es.push(...w.later.filter((x) => x.at <= w.now).map((x) => x.e)); w.later = w.later.filter((x) => x.at > w.now); }
+    const was = shut(w), hunt = w.hunt ? w.hunt.arrival - w.now : 0; w.now += dt; if (w.later.some((x) => x.at <= w.now)) { es.push(...w.later.filter((x) => x.at <= w.now).map((x) => x.e)); w.later = w.later.filter((x) => x.at > w.now); }
     stepTasks(w, dt, es); stepLink(w, dt, es); stepBodies(w, dt, es); stepTrails(w, es); stepHunt(w, es); if (Math.floor(w.now) !== Math.floor(w.now - dt)) stepPasswords(w);
     for (const c of w.contracts) if (c.until !== null && w.now >= c.until && (c.state === 'taken' || c.state === 'offered')) { c.state = c.state === 'taken' ? 'failed' : 'gone'; if (c.state === 'failed') { w.rating = Math.max(0, w.rating - 1); w.credits -= c.advance ?? 0; say(w, `${c.title}: too late`, 'bad'); } es.push({ t: 'contract', contract: c.id, state: c.state }); }
     es.push(...story.tick(w, dt)); if (es.length) es.push(...story.after(w, es)); deliver(w, es);
+    if (was && !shut(w)) slow(w, `${nodeOf(w, was.from)?.name} sees ${nodeOf(w, was.to)?.name}`); if (w.hunt && hunt > 60 && w.hunt.arrival - w.now <= 60) slow(w, 'the boat is a minute away');
   } catch (e) { if (typeof console !== 'undefined') console.error('step', e); }
   return es;
 };

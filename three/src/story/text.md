@@ -84,6 +84,34 @@ Somebody was on the way back to you and lost the line. Good. The mark that erase
 
 IDRIS
 
+**Mail. IDRIS: Your locker** (29 words)
+
+You have no copy in store. The locker is paid for and it is empty.
+
+PIER 9 LOCKERS, upload operator. Nobody watches there, it takes half a minute.
+
+IDRIS
+
+**Mail. IDRIS: They have your address** (68 words)
+
+Port Authority has found the gateway. A boat clamps on, reads the memory and clears it. You are in the memory, so that is the end of you.
+
+BURN buys three minutes. There is no copy of you anywhere. Upload operator to PIER 9 LOCKERS before they arrive, or to any machine you can open with 6 free blocks. The copy wakes up when they take you.
+
+IDRIS
+
+**Mail. IDRIS: Good morning** (63 words)
+
+Your clock is slow. It is later than it says.
+
+They came for KITE-2, read the memory and closed the case. I saw her in the yard with the panels off. The board has bought another hull and given it the same name, so that nobody has to change the form.
+
+You have lost nothing but the time.
+
+How did you sleep?
+
+IDRIS
+
 ## 3. A manifest
 
 From A BUYER IN GENEVA, 900
@@ -96,9 +124,9 @@ Copy cargo.list from /cargo. Leave the ship as she is.
 
 News: FREIGHT INSURERS RAISE RATES FOR SHIPS WITHOUT ARRIVAL. HALDEN TRAFFIC calls the decision overdue.
 
-**Mail. IDRIS: Two things** (33 words)
+**Mail. IDRIS: Two things** (38 words)
 
-Paid. The buyer says the list is what they were afraid of. I do not ask.
+Paid. The buyer says the list is what they were afraid of. Hold 3: arrival.sys, 212 units. I do not ask.
 
 Second thing. It is on the form, so I have to ask: how did you sleep?
 
@@ -108,17 +136,35 @@ IDRIS
 - answer: Is there more work?
 - answer: Who else gets asked that?
 
-**Mail. IDRIS: Re: Two things** (18 words)
+**Mail. IDRIS: Re: Two things** (41 words)
 
-Thank you. I have put "well". Everybody answers something else, and there is only the one box.
+The one for new gateways. Name, address, how did you sleep. It comes from a client of the board, HALDEN TRAFFIC. They have never said what they do with it.
+
+I have put "well". There is only the one box.
 
 IDRIS
 
-**Mail. IDRIS: The shop** (47 words)
+**Mail. IDRIS: Re: Two things** (37 words)
+
+There is. A man who owns container number 7 is writing to the board now.
+
+You have not answered the other thing. I have put "well". Nobody has ever sent one of these back to me.
+
+IDRIS
+
+**Mail. IDRIS: Re: Two things** (28 words)
+
+All of you. Sixty-one this year. Nobody has said "well" by themselves, and nobody has said "badly". They ask what the form is.
+
+I have put "well".
+
+IDRIS
+
+**Mail. IDRIS: The shop** (64 words)
 
 Files you did not come for can have a price. If one says BUYER, somebody pays for it, no questions.
 
-Spend it in the STORE. Memory first, then eraser 2, which leaves no mark at all. Later you will meet locks, and then you want bypass.
+Spend it in the STORE. Eraser 2 first, it leaves no mark at all. Then keep 2 200 for bypass, because the next ships have locks. Memory after that. A tracer 2 is cheap and buys you a few seconds on every line.
 
 IDRIS
 
@@ -147,8 +193,8 @@ From NO NAME GIVEN, 1500
 
 The shuttle LARK has a passenger in 2B. The list goes to people who are looking for her.
 In passengers.list set 2B to empty and the count to 5.
-The list is locked. Run bypass on the machine first and keep it running.
-She is aboard either way.
+The list is locked. Run bypass 1 on the machine first and keep it running. If you have none I pay 1 000 now.
+From then on you have 45 minutes. She is aboard either way.
 
 - [ ] Set seat 2B to empty
 - [ ] Set the count to 5
@@ -186,9 +232,31 @@ News: ARRIVAL UPDATE DELAYED FOR THREE SHIPS. HALDEN TRAFFIC gives no reason and
 
 **Mail. CHEN, PALOMA: To whoever has this address** (37 words)
 
-Something turned the ship last night while I had the helm. It was done well. I would have done it the same way, a second later.
+Something turned the ship just now, while I had the helm. It was done well. I would have done it the same way, a second later.
 
 I asked who it was. It wrote: operator. Is that you?
+
+- answer: I put it there. I was paid.
+- answer: No. It is somebody like me.
+- answer: Delete arrival.sys from /sys.
+
+**Mail. CHEN, PALOMA: Re: To whoever has this address** (24 words)
+
+Thank you for saying so. Nobody else has.
+
+Vega has asked it to give the helm back. It said please wait. We are waiting.
+
+**Mail. CHEN, PALOMA: Re: To whoever has this address** (33 words)
+
+I thought so. It is polite and it does not know what day it is.
+
+I have the night watch. I talk to it a little. It has not asked me to stop.
+
+**Mail. CHEN, PALOMA: Re: To whoever has this address** (36 words)
+
+Done. It let me. At the end it wrote "good night" and I took my hand off the key for a minute.
+
+Then I pressed it. We are back on our own heading. I am steering.
 
 ## 7. Who was here
 
@@ -223,13 +291,29 @@ Look at the size and the date of operator in your own memory. Then look at what 
 
 WREN
 
-**Mail. IDRIS: ODESSA** (51 words)
+**Mail. WREN: Re: KITE-1** (46 words)
+
+Six blocks. They wrote "nobody in here", and they believed it. They have now said that nine times, and each time they cleared somebody.
+
+Look at the size and the date of operator in your own memory. Do not write to me about it yet.
+
+WREN
+
+**Mail. WREN: Re: KITE-1** (36 words)
+
+So had they. They worked until ten past four that morning. It is all in the log.
+
+When you have a minute, look at the size and the date of operator in your own memory.
+
+WREN
+
+**Mail. IDRIS: ODESSA** (60 words)
 
 ODESSA has stopped answering her helm. She is coming down. Six aboard, you have seen the crew list.
 
 Port Authority says a boat can be there in five hours. She has much less.
 
-It is on the board and anybody may take it. The eight minutes start when you do.
+It is on the board and anybody may take it. The clock starts when you do. arrival.sys has her helm and it will want it back.
 
 IDRIS
 
@@ -238,13 +322,13 @@ IDRIS
 From IDRIS, 3000
 
 ODESSA does not answer her helm. She falls toward the Moon with six aboard.
-arrival.sys steers her. Delete it.
-In /nav, course.nav: set heading to 118.4.
-HELM: engine RUN. You have eight minutes from the moment you take this.
+arrival.sys steers her. Delete it. It may not go the first time.
+Then in /nav, course.nav: set heading to 118.4.
+HELM: engine RUN, and stay until it stops. Five and a half minutes from the moment you take this.
 
 - [ ] Delete arrival.sys
 - [ ] Set the heading to 118.4
-- [ ] Run the engine
+- [ ] Run the engine until it stops
 
 News: ODESSA CLEARS THE MOON BY NINE KILOMETRES. Six aboard, all well. The piano is reported loose.
 
@@ -258,19 +342,41 @@ K. says somebody came in over the relay and took it off the helm. We watched the
 
 Who are you? I would like to tell my mother.
 
-**Mail. PORT AUTHORITY: ODESSA** (46 words)
+- answer: An operator.
+- answer: Nobody. A voice on the relay.
+- answer: Is the piano all right?
 
-We have read the log of ODESSA, what there is of it. You were the last one aboard.
+**Mail. FINN, ODESSA: Re: thank you** (36 words)
+
+That is what the other one said as well, the one that was steering. Please and thank you in every line.
+
+I told my mother there were two of you and that you did not agree.
+
+**Mail. FINN, ODESSA: Re: thank you** (29 words)
+
+K. says a voice does not know a heading to one decimal.
+
+I have written "a friend, on the relay". My mother wants to know if you eat enough.
+
+**Mail. FINN, ODESSA: Re: thank you** (25 words)
+
+One leg, and it is out of tune, but L. says it always was. The teacher cried anyway.
+
+You are the first one who asked.
+
+**Mail. PORT AUTHORITY: ODESSA** (52 words)
+
+We are reading the log of ODESSA, what there is of it. You were the last one aboard, and your line is in it.
 
 The other ships name an installer we cannot find. That will take us six minutes longer.
 
 Stay where you are. A boat is coming. It is a formality.
 
-**Mail. WREN: It is not a formality** (41 words)
+**Mail. WREN: It is not a formality** (61 words)
 
 KITE-1 is empty and has 32 blocks. You have the key now. Upload operator there, then HELM: WAKE HERE.
 
-Take what fits. Your programs can be fetched again, the shop remembers them. You will not feel anything. I did not.
+There is less room there than you are used to. Programs you upload first are sure to come, the rest follows while it fits. What stays can be fetched again, the shop remembers. You will not feel anything. I did not.
 
 WREN
 
@@ -278,9 +384,9 @@ WREN
 
 From WREN, 0
 
-They read ODESSA's log and your address is in it. A boat is coming.
+They are reading ODESSA's log and your address is in it. A boat is coming.
 Upload operator to another machine with room to spare. KITE-1 has 32 blocks.
-Then HELM: WAKE HERE. What fits comes with you.
+Then HELM: WAKE HERE. Programs you upload come with you first, then the rest while there is room.
 One burn buys three minutes, if you have propellant.
 
 - [ ] Upload operator to another machine
@@ -327,6 +433,7 @@ One of three. I will not tell you which.
 HALDEN DISPATCH: upload operator to /out. You will be at every helm.
 HALDEN CONTROL: delete operator.master. All copies stop. Yours is a copy.
 TALLOW: upload operator, then HELM: WAKE HERE. She is outbound. Nobody can follow.
+RELAY REGISTRY has written you down as you are now. Nobody will read it.
 
 - [ ] Send, erase, or leave
 
@@ -418,7 +525,7 @@ HALCYON 4. Solar weather for the far side. Out of service since 2092-06-19.
 
 ### PIER 9
 
-PIER 9. Public shelf. Copy what you need. Old parts, no warranty. Do not ask what they came out of.
+PIER 9. Public shelf. Copy what you need, nobody minds. The office is another matter. Old parts, no warranty. Do not ask what they came out of.
 
 - `/shelf/readme.txt` (harbour master, 2092-08-01): A driver is a part. No gyro.drv, no gyro, whatever is bolted to the frame. Upload it to /sys and look at HELM.
 - `/office/berths.dat`: 1: MARLENE, arrives Friday / 2: free / 3: free, do not use / 4: BISHOP
@@ -492,6 +599,7 @@ SAINT OLGA. Northern Carriers. Four aboard, two asleep at any time.
 
 - `/crew/crew.txt` (master, 2093-02-11): Lund, master / Lund, not related, mate / Okafor, engines / Brandt, cargo
 - `/crew/chess.txt` (Brandt, 2093-06-09): Game 88. Okafor has moved a bishop while I slept. I have let it stand. He is two pawns down and needs it more.
+- `/crew/leaving.txt` (2093-06-11): I resign from the end of the month. You know why, Martin. I am not going to write it down.
 - `/cargo/cargo.list`: 1: copper, 20 t / 2: window glass / 3: window glass / total: 51 tonnes
 - `/nav/course.nav`: to: THRESHOLD / heading: 188.5 / burn: 30 s
 
@@ -500,6 +608,7 @@ SAINT OLGA. Northern Carriers. Four aboard, two asleep at any time.
 GANNET. Water and oxygen. Keep two kilometres away, please.
 
 - `/tanks/tanks.dat`: 1: water, 96 % / 2: water, 96 % / 3: oxygen, 71 % / leak: yes, small, ours
+- `/tanks/parts-bought.txt` (2093-06-11): Pump, 2nd hand, from a man at PIER 9. It has our number on it. Paid anyway.
 - `/crew/crew.txt` (E. Rask, 2093-01-30): Rask, E., alone since January. Company cat, listed as filter, small.
 - `/crew/talk.txt` (E. Rask, 2093-06-06): I tell the port there are two of us, so that they send food for two. The cat has gained a kilo. I mean her mass.
 - `/nav/course.nav`: to: MOON / heading: 301.4 / burn: 55 s
@@ -519,6 +628,7 @@ LARK. Boarding closes ten minutes before departure. Please have your name ready.
 
 - `/cabin/passengers.list`: 1A: HARGREAVES, P. / 1B: HARGREAVES, D. / 2A: NAKAMURA, S. / 2B: OKORO, M. / 3A: VESELY, J. / 3B: ILVES, K. / count: 6
 - `/cabin/meals.txt` (purser, 2093-06-11): Six meals, one without salt. 3B will not eat before landing and would like nobody to ask twice.
+- `/cabin/arrival-times.txt` (2093-06-11): Berthed on the 9th. Seals broken on the 16th. In between nobody signed for them.
 - `/crew/crew.txt` (purser, 2093-06-11): Quist, captain / Abara, second / Lemaire, cabin
 - `/crew/2B.txt` (Lemaire, 2093-06-11): 2B came aboard yesterday to look at the seat. She asked if the list goes to anybody on the ground. I said to everybody.
 
@@ -536,6 +646,7 @@ THRESHOLD. 140 residents. Visitors sign the log, please.
 
 - `/office/theft.txt` (security, 2093-05-28): Taken on the 27th: the list of ships that said no to the arrival update. Nothing else. They wiped nothing. It is all in the log if anybody has the patience.
 - `/office/no.list`: ODESSA: no / PALOMA: no / GANNET: no answer / SAINT OLGA: no
+- `/office/owed-2088.txt` (2093-06-11): Owed since 2088: 640. Reminder sent. Reminder sent. Reminder sent.
 - `/residents/garden.txt` (ring 2, 2093-06-03): The tomatoes on the sunny side are ripe. One each until everybody has had one. Then we count what is left.
 - `/residents/school.txt` (A. Nwosu, 2093-06-08): Drawings of home, class 2. Eleven drew the station. One drew a house with a red roof and could not say where she had seen it.
 
@@ -545,6 +656,7 @@ CISLUNAR SETTLEMENT. We hold the accounts of 9 100 ships. Letters are answered b
 
 - `/ledger/kite-2.acc`: holder: KITE-2 / held for: the board / person: none entered / credit line: 0
 - `/ledger/halden.acc`: holder: HALDEN TRAFFIC / paid to: PORT AUTHORITY, monthly / for: advice / balance: 41 200 000
+- `/ledger/complaint-77.txt` (2093-06-11): They took our place at the pier. We had been waiting since Thursday.
 - `/desk/rounding.txt` (ledger, 2093-03-31): We are two credits short this quarter. We have looked for them for six weeks. I have two credits. I am not allowed to put them in.
 
 ### SHACKLETON GROUND
@@ -559,7 +671,7 @@ PORT AUTHORITY, Shackleton Ground. If you have been traced, stay where you are.
 
 HAMMERFEST GROUND. Night desk. We forward. We do not read.
 
-- `/desk/night.txt` (T. Aas, 2093-05-27): 02:40, forwarded one call to CORMORANT 3. No voice, only data. I said good night to it. I always do.
+- `/desk/night.txt` (T. Aas, 2093-05-27): 04:26, forwarded one call to CORMORANT 3. No voice, only data. I said good night to it. I always do.
 - `/desk/snow.txt` (T. Aas, 2093-02-02): Dish cleared by hand, 40 minutes. Two calls missed. One rang again at six, the other did not.
 
 ### HALDEN CONTROL
@@ -598,7 +710,7 @@ HALDEN DISPATCH. What is put in /out is at every helm within the hour.
 
 **GANNET in the dark** (A PHOTOGRAPHER, 490) Her lamps are in every picture we take. GANNET, HELM: lights OFF. Ten minutes will do.
 
-**Three days late** (WHARF OFFICE, 1040) The licence ran out on Tuesday. The new one is signed and somewhere in the post. On LARK, in licence.dat: change days left from -3 to 30.
+**Three days late** (WHARF OFFICE, 990) The licence ran out on Tuesday. The new one is signed and somewhere in the post. On LARK, in licence.dat: change days left from -3 to 30.
 
 **Night calls** (A LAWYER, 510) Our own number should not be on this list. We want to be sure. Copy calls.txt from BRIGHTWATER 2, folder /levels. File: Between 01:00 and 04:00: eleven calls, nine of them to the same ship, none longer than a minute.
 
@@ -610,7 +722,7 @@ HALDEN DISPATCH. What is put in /out is at every helm within the hour.
 
 **A resignation** (NIGHT CLERK, 760) Written at night. Regretted at breakfast. Please, before the office opens. Delete leaving.txt on MARLENE, folder /cargo. File: I resign from the end of the month. You know why, Martin. I am not going to write it down.
 
-**A recipe** (NIGHT CLERK, 870) A bakery on THRESHOLD has asked twice and been told no. Copy dough.txt from LARK, folder /cabin. File: Flour, water, salt. At one sixth of the weight: three rises, the last one cold. Do not cut it warm.
+**A recipe** (NIGHT CLERK, 830) A bakery on THRESHOLD has asked twice and been told no. Copy dough.txt from LARK, folder /cabin. File: Flour, water, salt. At one sixth of the weight: three rises, the last one cold. Do not cut it warm.
 
 **Late delivery** (FAMILY MATTER, 690) The receiver says nine days. The carrier says two. Copy arrival-times.txt from MARLENE, folder /cargo. File: Berthed on the 9th. Seals broken on the 16th. In between nobody signed for them.
 
@@ -624,7 +736,7 @@ HALDEN DISPATCH. What is put in /out is at every helm within the hour.
 
 **The queue** (SMALL ACCOUNTS, 570) We have waited for a repair slot since February. The heater will not last until our turn. On BRIGHTWATER 2, in queue.dat: change place from 214 to 3.
 
-**A better berth** (WHARF OFFICE, 1110) Berth 7 is next to the pumps. We have a small child aboard. On LARK, in berth-plan.dat: change berth from 7 to 2.
+**A better berth** (WHARF OFFICE, 1050) Berth 7 is next to the pumps. We have a small child aboard. On LARK, in berth-plan.dat: change berth from 7 to 2.
 
 **BRIGHTWATER 2 in the dark** (A PHOTOGRAPHER, 440) Her lamps are in every picture we take. BRIGHTWATER 2, HELM: lights OFF. Ten minutes will do.
 
@@ -632,7 +744,7 @@ HALDEN DISPATCH. What is put in /out is at every helm within the hour.
 
 **A second opinion** (A COMPETITOR, 620) An insurer wants to read the survey she has not shown. Copy hull-survey.txt from ODESSA, folder /cargo. File: Hull survey: frame 14 cracked, 40 mm. Told the owner. Owner says it was always like that.
 
-**Spare parts** (A MASTER, RETIRED, 1020) The yard thinks its own parts are being sold back to it. Copy parts-bought.txt from LARK, folder /cabin. File: Pump, 2nd hand, from a man at PIER 9. It has our number on it. Paid anyway.
+**Spare parts** (A MASTER, RETIRED, 970) The yard thinks its own parts are being sold back to it. Copy parts-bought.txt from LARK, folder /cabin. File: Pump, 2nd hand, from a man at PIER 9. It has our number on it. Paid anyway.
 
 **Good conduct** (A MASTER, RETIRED, 710) Three incidents in one year, all with the same door. It has been replaced. On ODESSA, in incidents.dat: change incidents from 3 to 0.
 
@@ -646,11 +758,11 @@ HALDEN DISPATCH. What is put in /out is at every helm within the hour.
 
 **SAINT OLGA in the dark** (A PHOTOGRAPHER, 530) Her lamps are in every picture we take. SAINT OLGA, HELM: lights OFF. Ten minutes will do.
 
-**Clock error** (SMALL ACCOUNTS, 930) A relay office needs the readings before she is serviced. Copy time-check.txt from LARK, folder /cabin. File: Fast by 0.4 s a day. Since the last service: 31 s.
+**Clock error** (SMALL ACCOUNTS, 880) A relay office needs the readings before she is serviced. Copy time-check.txt from LARK, folder /cabin. File: Fast by 0.4 s a day. Since the last service: 31 s.
 
 **Water rights** (BOX 1140, 550) A lawyer needs the figures from both sides. Copy draw-rates.txt from BRIGHTWATER 2, folder /levels. File: Drawn in May: 211 t. Agreed: 160 t. The meter was read by both parties.
 
-**LARK in the dark** (AN OBSERVATORY, 1000) Her lamps are in every picture we take. LARK, HELM: lights OFF. Ten minutes will do.
+**LARK in the dark** (AN OBSERVATORY, 940) Her lamps are in every picture we take. LARK, HELM: lights OFF. Ten minutes will do.
 
 **PALOMA in the dark** (A PHOTOGRAPHER, 570) Her lamps are in every picture we take. PALOMA, HELM: lights OFF. Ten minutes will do.
 
@@ -663,16 +775,16 @@ HALDEN DISPATCH. What is put in /out is at every helm within the hour.
 ## The store
 
 - ERASER 2: Removes a log line and leaves no mark. 900
-- ERASER 3: The same, in half the time. 2400
+- ERASER 3: The same, in two thirds of the time. 2400
 - BREAKER 2: Passwords in two thirds of the time. 1200
 - BREAKER 3: For stations and banks. 3000
-- TRACER 2: Shows the seconds that are left. 500
+- TRACER 2: Answers for you. Every trace takes 15 % longer. 500
 - COPIER 2: Copies 40 % faster. 800
 - COPIER 3: Copies almost twice as fast. 2000
 - DECODE 1: Opens sealed files. 1000
 - DECODE 3: Opens files with a level 3 seal. 3200
-- MASK 1: A watched machine notices you 20 s later. 1500
-- MASK 3: Up to 45 s later. 4000
+- MASK 1: Hides you for 12 s, or 8 s where they watch closely. 1500
+- MASK 3: Hides you for 37 s, or 13 s where they watch closely. 4000
 - BYPASS 1: Holds a level 1 lock open while it runs. 2200
 - BYPASS 3: Holds locks up to level 3. 4500
 - TRAIL: Puts the addresses in a log on your map. 700
