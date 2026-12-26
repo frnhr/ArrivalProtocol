@@ -30,6 +30,8 @@
 .wide .bt-tab { display: inline-flex; height: 21px; }
 .bt-nap { font-weight: 700; opacity: .75; }
 .bt-nap:empty { display: none; }
+.bt-heat { display: none; align-items: center; gap: 3px; padding: 1px 6px 1px 4px; border-radius: 3px; background: rgba(4, 20, 30, .85); color: #fff; font-size: 12px; letter-spacing: 0; }
+.bt-heat svg { width: 12px; height: 12px; } .heated .bt-heat { display: inline-flex; } .short .bt-heat { background: var(--danger); }
 
 .bt-files { position: relative; background: var(--panel); border: 2px solid var(--accent); border-radius: 0 var(--round) var(--round) var(--round); box-shadow: 0 5px 14px rgba(0, 8, 18, .38); }
 :is(.mini, .slim) .bt-files { border-radius: 5px; border-width: 1.5px; }

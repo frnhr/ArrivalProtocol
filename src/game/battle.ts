@@ -61,6 +61,8 @@ export interface Battle {
 export interface BattleDeps {
   stage: Stage; ui: BattleHud; sound: Sound;
   region: number; entry: boolean;
+  /** What picks the system's planet, see Stage.open. */
+  world?: { seed: number; dead: boolean };
   /** For the interface: the very first battle, and the system's name. */
   first?: boolean;
   place?: string;
@@ -113,6 +115,7 @@ function uneventful(s: State, p: Preview): boolean {
 export function runBattle(opening: State, deps: BattleDeps): Battle {
   const { stage, ui, sound, resume } = deps;
   const script = deps.replay ?? null;
+  const ground = { entry: deps.entry, ...(deps.world ? { world: deps.world } : {}) };
   let state = cloneState(resume?.state ?? opening);
   let undoState: State | null = resume?.undo ?? null;
   let actions: Action[] | null = resume ? resume.actions?.slice() ?? null : [];
@@ -149,7 +152,7 @@ export function runBattle(opening: State, deps: BattleDeps): Battle {
   const moment = (): Moment => ({ opening, state, undo: undoState, actions, lastCommand });
   const openUi = (): void => ui.open(state, { first: deps.first ?? false, ...(deps.place ? { place: deps.place } : {}) });
 
-  stage.open(state, deps.region, { entry: deps.entry });
+  stage.open(state, deps.region, ground);
   if (!script) {
     ui.close();
     void stage.cue('arrive').then(() => { if (!stopped) { openUi(); ready = true; } });
@@ -246,7 +249,7 @@ export function runBattle(opening: State, deps: BattleDeps): Battle {
     enqueue(null);
     overFor = acc = 0;
     state.events = [];
-    stage.open(state, deps.region, { entry: deps.entry });
+    stage.open(state, deps.region, ground);
     openUi();
     sound.ui('snap');
     rested();
@@ -462,7 +465,7 @@ export function runBattle(opening: State, deps: BattleDeps): Battle {
     if ((restFor += dt) < REPLAY_REST) return;
     state = cloneState(opening);
     played = acc = restFor = 0;
-    stage.open(state, deps.region, { entry: deps.entry });
+    stage.open(state, deps.region, ground);
   }
 
   /** SPACE: a fresh press first shows what a beat of waiting does, then time runs for as long as the key is down. */

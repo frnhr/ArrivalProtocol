@@ -1,7 +1,7 @@
 import type { Settings } from '../../game/save';
 import type { FileKind } from '../../sim/types';
 import { fileKey, tips } from './files';
-import { count, el, folder, LOGO_20, peopleTag, Screen, showMuted, svg, type ScreenOpts } from './kit';
+import { count, el, folder, LOGO_20, peopleTag, onMuted, Screen, showMuted, svg, type ScreenOpts } from './kit';
 
 export type PauseChoice = 'resume' | 'settings' | 'quit';
 
@@ -100,6 +100,9 @@ export async function settingsPanel(host: HTMLElement, current: Settings, opts: 
   };
   const sound = toggle('Sound', [['On', false], ['Off', true]], s.muted, setMuted);
 
+  // M works in here, too.
+  const deaf = onMuted((muted) => { s = { ...s, muted }; sound.set(muted); });
+
   asDialog(screen, 'Settings');
   const w = folder('settings', 'mine', 'menu-win settings-win');
   screen.root.append(w.root);
@@ -117,6 +120,7 @@ export async function settingsPanel(host: HTMLElement, current: Settings, opts: 
     );
     screen.onKey = (e) => { if (e.key !== 'Escape') return false; resolve(); return true; };
   });
+  deaf();
   await screen.leave(0.16);
 }
 

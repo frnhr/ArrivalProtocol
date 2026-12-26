@@ -16,7 +16,7 @@ import {
 import { runBattle, type Battle, type Moment } from './battle';
 import type { Hint, Sound } from './contracts';
 import {
-  clearRun, eraseAll, found, isMetaKey, loadMeta, loadRun, mergeMeta, saveMeta, saveRun, savesHold, versionOf, type Fight, type Meta, type Pending,
+  clearRun, eraseAll, found, further, isMetaKey, loadMeta, loadRun, mergeMeta, saveMeta, saveRun, savesHold, versionOf, type Fight, type Meta, type Pending,
   type SavedRun, type Slot,
 } from './save';
 import { changelog } from './share';
@@ -182,6 +182,10 @@ export async function play(host: HTMLElement): Promise<never> {
 
   // ------------------------------------------------------------ one battle
 
+  /** Which planet a battle is fought over: the one the map paints. The very first one stays where the film was. */
+  const worldOf = (node: MapNode, first: boolean): { world?: { seed: number; dead: boolean } } =>
+    (first ? {} : { world: { seed: node.spec.seed, dead: node.spec.kind === 'derelict' } });
+
   /** The first battle's ladder: the bomb to its rival, else the update out of its ship, and at last the gate. */
   function firstHint(s: State): Hint | null {
     const rival = s.bodies.find(isWhite);
@@ -214,9 +218,10 @@ export async function play(host: HTMLElement): Promise<never> {
     const region = REGION_OF(node.col), entry = node.spec.kind === 'entry', hint = hintFor(run, first, retry);
     sound.scene(entry ? 'entry' : node.spec.kind === 'boss' ? 'boss' : 'battle', region);
     ui.setPeople(run.safe);
+    ui.aimed = meta.aimed;
     const keep = (m: Moment): void => save(slot, run, { ...m, node: node.id });
     const here = current = debug.battle = runBattle(fight.opening, {
-      stage, ui, sound, region, entry, first, place: node.name,
+      stage, ui, sound, region, entry, first, place: node.name, ...worldOf(node, first),
       ...(hint ? { hint } : {}), resume: fight, onMoment: keep,
       onFrame: (s) => ui.setInstall(installAfter(run, s.tick)),
       onOver: (m) => { if (m.state.over === 'dead') onDead(m); else keep(m); },
@@ -233,6 +238,7 @@ export async function play(host: HTMLElement): Promise<never> {
       if (!end) here.stop();
       return end;
     } finally {
+      if (ui.aimed && !meta.aimed) { meta.aimed = true; saveMeta(meta); }
       clock(null);
       menus?.abort();
       current = debug.battle = pauseBattle = null;
@@ -240,9 +246,9 @@ export async function play(host: HTMLElement): Promise<never> {
   }
 
   /** The battle just won plays again behind the outcome card, uncut and at full speed. */
-  function replay(m: Moment, region: number): Battle | null {
+  function replay(m: Moment, node: MapNode, first: boolean): Battle | null {
     if (!m.actions?.length || meta.settings.reducedMotion) return null;
-    const again = runBattle(m.opening, { stage, ui, sound: SILENT, region, entry: false, replay: m.actions });
+    const again = runBattle(m.opening, { stage, ui, sound: SILENT, region: REGION_OF(node.col), entry: false, replay: m.actions, ...worldOf(node, first) });
     again.done.catch(() => undefined);                   // a broken replay just stops; the frame has already logged why
     return again;
   }
@@ -275,7 +281,8 @@ export async function play(host: HTMLElement): Promise<never> {
     if (run.daily && (!meta.daily || run.daily > meta.daily.date || run.daily === meta.daily.date && home > meta.daily.people)) {
       meta.daily = { date: run.daily, people: home, systems: run.battles };
     }
-    meta.pending = { run, choices, nextVersion: versionOf(meta), changelog: changelog(run, end, location.origin + location.pathname), ...end };
+    meta.pending = { run, choices, nextVersion: versionOf(meta), changelog: changelog(run, end, location.origin + location.pathname), ...end, best: meta.best };
+    meta.best = further(meta.best, { home, systems: run.battles });
     saveMeta(meta);
     clearRun(slot);
     warnIfForgetful();
@@ -291,11 +298,11 @@ export async function play(host: HTMLElement): Promise<never> {
     if (run.done === 'home') {
       if (late) stage.idle(3, meta.landed);              // else the homecoming goes on behind the screen
       sound.scene('home', 3);
-      after = await homeScreen(screens, run, { ...shared, total: meta.landed });
+      after = await homeScreen(screens, run, { ...shared, total: meta.landed, waiting: loadRun('run') !== null });
     } else {
       stage.idle(3, meta.landed);
       sound.scene('dead', 0);
-      after = await deathScreen(screens, run, { ...shared, killer: p.killer, lastCommand: p.lastCommand, ...(late ? { pickOnly: true } : {}) });
+      after = await deathScreen(screens, run, { ...shared, killer: p.killer, lastCommand: p.lastCommand, ...(p.best ? { best: p.best } : {}), ...(late ? { pickOnly: true } : {}) });
     }
     if (after.pick?.kind === 'file') { meta.unlocked.push(after.pick.file); meta.fresh = after.pick.file; }
     if (after.pick?.kind === 'start') { meta.starts.push(after.pick.id); meta.lastStart = after.pick.id; }
@@ -323,6 +330,7 @@ export async function play(host: HTMLElement): Promise<never> {
     save(slot, run, null);
     sound.scene('map', REGION_OF(run.at === null ? 0 : nodeById(run, run.at).col));
     clock(run);
+    stage.cover();
     const id = await mapScreen(screens, run, {
       ...opts(), installBefore, muted: meta.settings.muted, onMute: toggleMute,
       onFleetChange: () => save(slot, run, null),
@@ -388,7 +396,7 @@ export async function play(host: HTMLElement): Promise<never> {
       if (run.done) return farewell(finishRun(slot, run, { killer: null, lastCommand: end.lastCommand }), false);
       saveMeta(meta);
       save(slot, run, null);
-      const region = REGION_OF(node.col), again = replay(end, region);
+      const region = REGION_OF(node.col), again = replay(end, node, first);
       if (!again) stage.idle(region, 0);
       await under(UNDER_OUTCOME, async () => {
         await outcomeCard(screens, outcome, run, { ...opts(), installBefore: before });

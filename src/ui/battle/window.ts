@@ -1,5 +1,5 @@
 import { BEAT } from '../../sim/files';
-import { closed, isShip, isWhite } from '../../sim/step';
+import { burnsLeft, closed, isShip, isWhite } from '../../sim/step';
 import type { Body, HullKind, State } from '../../sim/types';
 import { SIGNS } from '../icons';
 import { clamp, div, kick, setText, svg } from './dom';
@@ -88,6 +88,8 @@ export class FolderWindow implements Placed {
   private readonly title: HTMLSpanElement;
   private readonly nap: HTMLSpanElement;
   private readonly shade: HTMLSpanElement;
+  private readonly heat: HTMLSpanElement;
+  private readonly heatCount: HTMLSpanElement;
   private readonly crew: HTMLDivElement;
   private readonly crewCount: HTMLSpanElement;
   private readonly ttl: HTMLDivElement;
@@ -112,7 +114,12 @@ export class FolderWindow implements Placed {
     this.shade = document.createElement('span');
     this.shade.className = 'bt-shade';
     this.shade.innerHTML = SIGNS.shade;
-    tab.append(this.title, this.nap, this.shade);
+    this.heat = document.createElement('span');
+    this.heat.className = 'bt-heat';
+    this.heat.innerHTML = SIGNS.flame;
+    this.heatCount = document.createElement('span');
+    this.heat.append(this.heatCount);
+    tab.append(this.title, this.nap, this.shade, this.heat);
     this.crew = div('bt-crew', this.box);
     this.crew.innerHTML = '<i></i>';
     this.crewCount = document.createElement('span');
@@ -143,6 +150,13 @@ export class FolderWindow implements Placed {
     on.toggle('crewed', b.crew > 0);
     on.toggle('shaded', this.mine && look.sun > 0 && !look.sunlit.has(b.id));
     setText(this.crewCount, String(b.crew));
+    // The way down: how many files the fire still takes from this hull, red while it is more than lie over the last one.
+    const heat = b.id === s.youBody || b.freed ? burnsLeft(s, b) : 0;
+    on.toggle('heated', heat > 0);
+    if (heat > 0) {
+      setText(this.heatCount, this.mine ? `${heat} to burn` : String(heat));
+      on.toggle('short', heat >= (this.mine ? b.files.findIndex((f) => f.kind === 'you') + 1 : b.files.length));
+    }
     // A hull that is going to fall says so; a missile's own long fuse is nobody's business.
     const falling = b.ttl !== null && b.ttl <= (b.hull === 'missile' ? 4 : 14) * BEAT;
     this.falling = falling;

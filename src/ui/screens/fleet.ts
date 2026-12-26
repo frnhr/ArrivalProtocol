@@ -1,5 +1,5 @@
 import { FILES, HULLS } from '../../sim/files';
-import { rearrange, sendAhead, type Run, type Ship } from '../../sim/run';
+import { canSendAhead, rearrange, sendAhead, type Run, type Ship } from '../../sim/run';
 import type { FileKind } from '../../sim/types';
 import { fileKey, ShipPicture } from './files';
 import { el, folder, isShort, peopleTag, type Screen } from './kit';
@@ -96,7 +96,7 @@ export class FleetEditor {
     const { root, picture } = kept, mine = i === 0, slots = HULLS[ship.hull].slots;
     const extra: HTMLElement[] = [];
     if (ship.crew > 0) extra.push(peopleTag(ship.crew));
-    if (!mine) {
+    if (!mine && canSendAhead(this.run)) {
       const send = this.screen.button(isShort() ? 'Send' : 'Send ahead', 'send', () => this.send(ship, i, root, document.activeElement === send));
       send.dataset.tip = ship.crew ? `${ship.crew} people safe at Arrival` : 'Straight to Arrival';
       if (ship.files.length) send.dataset.text = 'Its files go with it.';

@@ -401,6 +401,8 @@ export interface HomeOpts extends ScreenOpts {
   choices: Unlock[];
   nextVersion: string;
   changelog: string;
+  /** Another run waits on the title, so the way on is not a new flight. */
+  waiting?: boolean;
 }
 
 /** Won: dawn on Arrival, your ships on the ground, everybody counted. Then the same pick as after a death. */
@@ -446,7 +448,7 @@ export async function homeScreen(host: HTMLElement, run: Run, opts: HomeOpts): P
     if (last.textContent!.length !== n) { last.textContent = text.slice(0, n); screen.sound('type'); }
   });
   const next = await new Promise<AfterRun['next']>((resolve) => {
-    const again = screen.button('Fly again', 'primary', () => resolve('fly'));
+    const again = screen.button(opts.waiting ? 'Continue' : 'Fly again', 'primary', () => resolve('fly'));
     ways.append(again, copyButton(screen, opts.changelog), screen.button('Title', 'quiet', () => resolve('title')));
     again.focus({ preventScroll: true });
     ready = true;

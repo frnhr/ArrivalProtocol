@@ -22,6 +22,9 @@ export interface SavedRun { run: Run; fight: Fight | null }
 
 export interface Settings { music: number; effects: number; muted: boolean; reducedMotion: boolean; quality: Quality }
 
+/** What a run is compared with: people home and systems crossed, each at its highest. */
+export interface Best { home: number; systems: number }
+
 /** A run that is over, with its reward still to be taken: closing the tab at the pick must not cost it. */
 export interface Pending {
   run: Run;
@@ -30,6 +33,7 @@ export interface Pending {
   changelog: string;
   killer: string | null;
   lastCommand: string | null;
+  best: Best | null;               // as it was before this run
 }
 
 /** What outlives a run. */
@@ -43,6 +47,8 @@ export interface Meta {
   lastStart: string;               // the hull the next run starts in
   fresh: FileKind | null;          // the file just unlocked: the next run puts it on its first field
   combos: ComboId[];
+  best: Best | null;               // the furthest any run got; null before the first has ended
+  aimed: boolean;                  // the player has turned an arrow: no hand needs to show it any more
   opened: boolean;                 // the opening battle has been played
   beta: number;                    // the hardest step 2.0 has already announced
   daily: { date: string; people: number; systems: number } | null;   // the best result of the last daily flown to its end
@@ -52,7 +58,7 @@ export interface Meta {
 
 const newMeta = (): Meta => ({
   minor: 0, runs: 0, homes: 0, landed: 0, unlocked: BASE_UNLOCKED.slice(), starts: [STARTS[0]!.id], lastStart: STARTS[0]!.id, fresh: null,
-  combos: [], opened: false, beta: 0, daily: null, pending: null,
+  combos: [], best: null, aimed: false, opened: false, beta: 0, daily: null, pending: null,
   settings: {
     music: 0.7, effects: 0.9, muted: false, quality: 'auto',
     reducedMotion: typeof matchMedia !== 'undefined' && matchMedia('(prefers-reduced-motion: reduce)').matches,
@@ -151,12 +157,14 @@ function isFight(v: unknown, run: Run): v is Fight {
     && (v['lastCommand'] === null || isText(v['lastCommand']));
 }
 
+const isBest = (v: unknown): v is Best => isObject(v) && isNumber(v['home']) && isNumber(v['systems']);
 const isUnlock = (v: unknown): v is Unlock =>
   isObject(v) && (v['kind'] === 'file' ? isFile(v['file']) : v['kind'] === 'start' && isStart(v['id']));
 
 function isPending(v: unknown): v is Pending {
   return isObject(v) && isRun(v['run']) && v['run'].done !== null && isList(v['choices'], isUnlock) && isText(v['nextVersion']) && isText(v['changelog'])
-    && (v['killer'] === null || isText(v['killer'])) && (v['lastCommand'] === null || isText(v['lastCommand']));
+    && (v['killer'] === null || isText(v['killer'])) && (v['lastCommand'] === null || isText(v['lastCommand']))
+    && (v['best'] === null || isBest(v['best']));
 }
 
 // ---------------------------------------------------------------- runs
@@ -196,7 +204,7 @@ function readMeta(saved: Fields): Meta {
     unlocked: union(base.unlocked, saved['unlocked'], isFile), starts, combos: union(base.combos, saved['combos'], isCombo),
     lastStart: starts.find((id) => id === saved['lastStart']) ?? base.lastStart,
     fresh: isFile(saved['fresh']) ? saved['fresh'] : null,
-    opened: saved['opened'] === true,
+    best: isBest(saved['best']) ? saved['best'] : null, aimed: saved['aimed'] === true, opened: saved['opened'] === true,
     daily: isObject(daily) && isText(daily['date']) ? { date: daily['date'], people: count(daily['people']), systems: count(daily['systems']) } : null,
     pending: isPending(saved['pending']) ? saved['pending'] : null,
     settings: {
@@ -226,6 +234,8 @@ export function mergeMeta(mine: Meta, text: string): void {
   mine.starts = [...new Set([...mine.starts, ...other.starts])];
   mine.combos = [...new Set([...mine.combos, ...other.combos])];
   mine.opened ||= other.opened;
+  mine.aimed ||= other.aimed;
+  mine.best = further(mine.best, other.best);
   mine.settings = other.settings;
   if (other.daily && (!mine.daily || other.daily.date >= mine.daily.date)) mine.daily = other.daily;
 }
@@ -237,6 +247,9 @@ export function eraseAll(): void {
   clearRun('daily');
   put(META_KEY, '');
 }
+
+export const further = (a: Best | null, b: Best | null): Best | null =>
+  (a && b ? { home: Math.max(a.home, b.home), systems: Math.max(a.systems, b.systems) } : a ?? b);
 
 export const versionOf = (m: Meta): string => `1.${m.minor}`;
 

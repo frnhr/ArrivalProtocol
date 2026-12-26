@@ -30,6 +30,11 @@ const SOUND_OFF = `<svg viewBox="0 0 24 24" aria-hidden="true">${SPEAKER}<path f
 const speakers = new Set<(muted: boolean) => void>();
 /** The sound went on or off somewhere else (settings, a key over a battle): every speaker button on a screen follows. */
 export function showMuted(muted: boolean): void { for (const paint of speakers) paint(muted); }
+/** Hear of it, until the returned function is called. */
+export function onMuted(paint: (muted: boolean) => void): () => void {
+  speakers.add(paint);
+  return () => { speakers.delete(paint); };
+}
 
 /** Only the screen on top hears the keyboard: settings over pause over a battle. */
 const stack: Screen[] = [];
