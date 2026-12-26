@@ -129,7 +129,7 @@ function shipWindow(screen: Screen, ship: TitleOpts['ship'], spot: () => ScreenS
     const logo = screen.root.querySelector<HTMLElement>('.logo')!, float = screen.root.querySelector<HTMLElement>('.dlg-float')!;
     ceiling = logo.offsetTop + logo.offsetHeight + 12;
     floor = screen.root.querySelector<HTMLElement>('.title-foot')!.offsetTop - 14;
-    wall = float.offsetLeft - 34;
+    wall = float.offsetLeft - 24;
   };
   screen.listen(window, 'resize', measure);
   let x = NaN, y = NaN;
@@ -138,7 +138,7 @@ function shipWindow(screen: Screen, ship: TitleOpts['ship'], spot: () => ScreenS
     const seen = s !== null && s.visible;
     if (w.root.hidden === seen) { w.root.hidden = wire.hidden = !seen; if (seen) measure(); else x = NaN; }
     if (!seen) return;
-    const toX = Math.max(8, Math.min(wall - width, s.x + s.r * 1.25)), toY = Math.max(ceiling, Math.min(floor - height, s.y - height * 0.3));
+    const toX = Math.max(8, Math.min(wall - width, s.x + s.r * 1.85)), toY = Math.max(ceiling, Math.min(floor - height, s.y - height * 0.2));
     // It trails the ship a little, like something that hangs there.
     const k = Number.isNaN(x) || screen.reduced ? 1 : 1 - Math.exp(-dt * 7);
     x = k === 1 ? toX : x + (toX - x) * k; y = k === 1 ? toY : y + (toY - y) * k;
