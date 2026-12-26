@@ -51,6 +51,7 @@ export interface FxLayer extends Layer {
 
 /** Planet, sky, sun, gate, weather. */
 export interface WorldLayer extends Layer {
-  setRegion(region: number, opts?: { entry?: boolean; idle?: boolean; lights?: number }): void;
+  /** `film`: a menu's calm over a battle's ground, for the opening convoy. */
+  setRegion(region: number, opts?: { entry?: boolean; idle?: boolean; film?: boolean; lights?: number }): void;
   readonly gate: THREE.Vector3;
 }

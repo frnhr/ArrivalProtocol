@@ -31,6 +31,16 @@ export interface World extends WorldLayer {
   locate: (body: number, out: THREE.Vector3) => THREE.Vector3 | null;
   /** The resting camera moved (resize, menu or battle). */
   rest(view: RestView, width: number, height: number): void;
+  /** Apply ctx.quality to what is on show. */
+  regrade(): void;
+  /** The planet that comes next: painted a little at a time by work(), so that opening it does not stutter. */
+  prepare(region: number, idle: boolean): void;
+  /** True when there is nothing left to paint ahead. */
+  work(): boolean;
+  /** Shaders that are not in the scene now but will be. */
+  rehearsal(): THREE.Object3D;
+  /** The graphics context came back empty: paint again what was painted once. */
+  restore(): void;
 }
 
 interface Region { look: PlanetLook; tint: string; dust: [string, string]; power: number; battle: Hang; menu: Hang;
@@ -45,6 +55,8 @@ const MENU: Hang = { size: 33, x: 0.36, limb: 0.62, sun: [-0.36, 0.60], light: [
 const LOW: Hang = { size: 69, x: 0, limb: 0.78, sun: [-0.58, 0.90], light: [-0.88, 0.36, -0.1], zoom: 0.72 };
 const ENTRY_END: Hang = { size: 78, x: 0, limb: 0.86, sun: [-0.45, 1.02], light: [-0.6, 0.75, 0.1], zoom: 0.62 };
 const SURFACE: Hang = { size: 76, x: 0, limb: 0.16, sun: [0.12, 0.21], light: [0.04, 0.16, -1], zoom: 0.8 };
+/** Behind the opening film: a little further out than a battle, so the convoy has sky above it. */
+const FILM: Hang = { size: 50, x: 0.10, limb: 0.60, sun: [-0.60, 0.80], light: [-0.86, 0.34, -0.16], zoom: 1.1 };
 const FAR: Hang = { size: 5, x: 0.15, limb: 0.35, sun: [-0.56, 0.82], light: [-0.8, 0.5, 0.2], zoom: 1 };
 
 const REGIONS: readonly Region[] = [
@@ -59,15 +71,16 @@ const REGIONS: readonly Region[] = [
     tint: '#c4ecff', dust: ['#fff0cc', '#a6e0ff'], power: 1.6, battle: BATTLE, menu: { ...MENU, light: [-0.74, 0.40, -0.54] }, menuDrift: [-0.6, 0] },
 ];
 
-const GATE_AT = new THREE.Vector3(17.9, 3.2, -9.6);
+const GATE_AT = new THREE.Vector3(16.6, 2.6, -9.6);
 const GATE_FACES = new THREE.Vector3(-0.62, 0.34, 0.72);
 /** Where on Arrival's map you come down (radians of drift): a coast, so there is land for the lights. */
 const HOME_COAST = [0.2, -0.3] as const;
 const NO_DRIFT = [0, 0] as const;
 const FLARE_WARN = 3;              // beats of build-up before a flare lands
 const SWEEP_SECONDS = 0.6;
-/** Someone lit every so many landings: 0 people is a dark planet, a few thousand a warm one. */
-const lightsFor = (people: number): number => (people <= 0 ? 0 : Math.min(1.3, 0.35 + Math.log10(1 + people) * 0.24));
+const ARRIVE_SECONDS = 2.6;        // homecoming: the lights come up as long as the counter of people runs
+/** The first three hundred people are a few dim lamps, fifty thousand a bright coast: every run home can be seen. */
+const lightsFor = (people: number): number => (people <= 0 ? 0 : Math.max(0.3, Math.min(1.3, 0.38 * Math.log10(1 + people) - 0.5)));
 
 const clamp01 = (v: number): number => Math.min(1, Math.max(0, v));
 const smooth = (a: number, b: number, v: number): number => { const t = clamp01((v - a) / (b - a)); return t * t * (3 - 2 * t); };
@@ -102,10 +115,8 @@ export function createWorld(ctx: RenderCtx): World {
   plasmaFine.along.set(-0.93, 0.20, 0.30).normalize(); plasmaBroad.along.copy(plasmaFine.along);
   dust.mesh.renderOrder = 30; plasmaFine.mesh.renderOrder = 45; plasmaBroad.mesh.renderOrder = -80; warpLines.mesh.renderOrder = 60;
 
-  // The gate is the only thing here made of ordinary three.js material; ships carry the same light in their own shader.
-  const sunLight = new THREE.DirectionalLight('#ffffff', 3.4), fill = new THREE.HemisphereLight('#9fb4d0', '#3f7f90', 2.6);
   gate.place(GATE_AT, GATE_FACES);
-  group.add(planet.mesh, stars.mesh, plane.group, gate.group, dust.mesh, warpLines.mesh, plasmaFine.mesh, plasmaBroad.mesh, sunLight, sunLight.target, fill);
+  group.add(planet.mesh, stars.mesh, plane.group, gate.group, dust.mesh, warpLines.mesh, plasmaFine.mesh, plasmaBroad.mesh);
   ctx.scene.add(group);
 
   const drive: Drive = { warp: 0, away: 0, swallow: 0, dawn: 0 };
@@ -113,25 +124,32 @@ export function createWorld(ctx: RenderCtx): World {
   const pose: PlanetPose = { size: 1, yaw: 0, limb: 0, sunYaw: 0, sunPitch: 0, light: now.light, zoom: 1 };
   const axes = new THREE.Matrix3(), at = new THREE.Vector3(), hot = new THREE.Color(), cool = new THREE.Color();
   let view: RestView | null = null, width = 1, height = 1;
-  let region = 0, idle = false, entry = false, lights = 0;
+  let region = 0, idle = false, entry = false, film = false, lights = 0;
+  let settled = 0;                        // 0..1: the towns of the people who just landed, lighting up after the dawn
   let side = -1;                          // which side the sun stands on: a flare must come from where the rules say
   let clock = 0, dustTravel = 0, warpTravel = 0, plasmaTravel = 0, cloudTravel = 0;
   let sweep = -1, wash = 0, burst = 0, scorch = 0, haze = 0, ember = 0, near = 0;
 
-  function setRegion(next: number, opts: { entry?: boolean; idle?: boolean; lights?: number } = {}): void {
+  function wear(): void {
+    const r = REGIONS[region]!;
+    planet.setLow(ctx.quality === 'low');
+    // The film flies over the ground the first battle is fought on.
+    planet.dress(region, r.look, idle && !film, skinSize());
+    planet.u.uSunColor.value.multiplyScalar(r.power);
+  }
+  const skinSize = (): number => (ctx.quality === 'high' ? 2048 : 1024);
+
+  function setRegion(next: number, opts: Parameters<WorldLayer['setRegion']>[1] = {}): void {
     const r = REGIONS[next];
     if (!r) throw new Error(`no region ${next}`);
-    region = next; idle = opts.idle ?? false; entry = opts.entry ?? false; lights = opts.lights ?? 0;
-    planet.dress(next, r.look, idle, ctx.quality === 'high' ? 2048 : 1024);
-    planet.u.uSunColor.value.multiplyScalar(r.power);
+    region = next; idle = opts.idle ?? false; entry = opts.entry ?? false; film = opts.film ?? false; lights = opts.lights ?? 0; settled = 0;
+    wear();
     planet.u.uLights.value = 1;
     planet.u.uCalm.value = idle ? 0 : 1;
     plane.uniforms.uTint.value.set(r.tint);
     plane.uniforms.uSunColor.value.set(r.look.sun).lerp(hot.set(r.look.dawn), 0.45).multiplyScalar(1.5);
     dust.tint(hot.set(r.dust[0]), cool.set(r.dust[1]));
     warpLines.tint(hot.set('#ffffff'), cool.set(r.look.air).multiplyScalar(1.4));
-    sunLight.color.set(r.look.sun);
-    fill.groundColor.set(r.look.air); fill.color.set(r.look.skyLow).lerp(hot.set('#ffffff'), 0.55);
     side = -1; near = 0; sweep = -1; wash = burst = scorch = haze = ember = 0;
     ctx.sun.set(-0.4, 0.62, -0.67).normalize();
   }
@@ -206,7 +224,7 @@ export function createWorld(ctx: RenderCtx): World {
     plane.group.visible = gate.group.visible = !idle && space > 0 && drive.away < 0.5;
 
     // Hang the planet: the region's pose, pulled toward low orbit, the ground, the far distance or the dawn.
-    const home = idle ? r.menu : r.battle;
+    const home = film ? FILM : idle ? r.menu : r.battle;
     now.size = home.size; now.x = home.x; now.limb = home.limb; now.zoom = home.zoom;
     now.sun[0] = home.sun[0]; now.sun[1] = home.sun[1];
     now.light[0] = home.light[0]; now.light[1] = home.light[1]; now.light[2] = home.light[2];
@@ -226,11 +244,13 @@ export function createWorld(ctx: RenderCtx): World {
     // Clouds turn even while time is stopped: frozen is not dead.
     const rush = 1 + near * 3 + done * done * 30 + drive.dawn * 4;
     cloudTravel += f.dt * pace * rush * (idle ? 0.8 : 1);
-    const drift = idle ? r.menuDrift : NO_DRIFT;
+    const drift = idle && !film ? r.menuDrift : NO_DRIFT;
     u.uSpin.value.set(-cloudTravel * 0.0011 + drift[0] + drive.dawn * HOME_COAST[0], drift[1] + drive.dawn * HOME_COAST[1]);
     u.uCloudSpin.value.set(-cloudTravel * 0.0021, -cloudTravel * 0.0034, 0.1);
     u.uTime.value = clock % 3600;
-    if (region === 3) u.uLights.value = Math.max(lightsFor(lights), drive.dawn);     // the people you just landed
+    // The people you just landed: first lamps as the ground comes up, whole towns while they are being counted.
+    if (drive.dawn >= 1) settled = Math.min(1, settled + f.dt / ARRIVE_SECONDS);
+    if (region === 3) u.uLights.value = Math.max(lightsFor(lights), drive.dawn * 0.45 + settled * 0.85);
     u.uSunPower.value = 1 + warn * 1.6 + burst * 3.5;
     u.uBlue.value = Math.max(smooth(0.45, 1.05, done) * 0.85 * space, smooth(0.25, 1, drive.dawn) * 0.3);
     haze = Math.max(near, done * 0.8, scorch) * space;
@@ -254,7 +274,6 @@ export function createWorld(ctx: RenderCtx): World {
     plane.uniforms.uGrid.value = (0.16 + 0.10 * f.flow) * (1 - drive.warp);
     plane.uniforms.uTime.value = clock % 3600;
     if (!idle) gate.frame(f.dt, clock, state.gateAt > 0 ? (state.tick + f.alpha) / state.gateAt : 1, world.gateHover, drive.swallow);
-    sunLight.position.copy(ctx.sun).multiplyScalar(40);
   }
 
   const world: World = {
@@ -263,6 +282,11 @@ export function createWorld(ctx: RenderCtx): World {
     get ember() { return ember; },
     locate: () => null,
     setRegion, open, events, frame,
+    regrade: wear,
+    prepare(next, menu) { planet.prepare(next, menu, skinSize()); },
+    work: () => planet.work(),
+    rehearsal: () => planet.rehearsal(),
+    restore() { planet.forget(); wear(); },
     rest(next, w, h) {
       view = next; width = w; height = h;
       axes.set(next.right.x, next.up.x, -next.forward.x, next.right.y, next.up.y, -next.forward.y, next.right.z, next.up.z, -next.forward.z);

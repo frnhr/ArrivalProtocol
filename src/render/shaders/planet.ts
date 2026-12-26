@@ -1,9 +1,12 @@
 import * as THREE from 'three';
-import { fullscreenTriangle, paintSurface, type Surface } from './planetSurface';
+import { fullscreenTriangle, SurfacePainter, type Surface } from './planetSurface';
 import { NOISE } from './noise';
 
 // Sky, sun, planet, clouds, atmosphere and ring in one full-screen draw. The planet is a true sphere found by a ray
 // test, so its limb is exact at any size and the glow outside it costs nothing extra.
+//
+// LOW is the same picture for weak chips: no fine grain on the ground, plain cloud edges, a flat nebula and no turning
+// rays around the sun. That is three texture reads and most of the noise of every pixel.
 
 const VERTEX = /* glsl */ `
 uniform vec2 uTan;
@@ -69,11 +72,29 @@ float ringDensity(float r) {
 vec3 skyColor(vec3 rd, float above) {
   vec3 col = mix(uSkyLow, uSkyHigh, 1.0 - exp(-above * 3.0));
   vec3 q = rd * 2.6;
+#ifdef LOW
+  float veil = fbm(q, 3);
+#else
   float veil = fbm(q + fbm(q * 1.3 + 4.0, 3) * 1.6, 4);
+#endif
   col += uNebula * pow(smoothstep(-0.25, 0.6, veil), 2.0);
   vec3 day = mix(uAir * 1.05, uAir * vec3(0.16, 0.36, 0.80), 1.0 - exp(-above * 30.0));
   return mix(col, day, uBlue);
 }
+
+#ifdef TOWNS
+#define TOWN_HAZE 0.32
+/** One lamp in some cells of a grid, never across a cell's edge. \`px\` is a pixel in cells; far away lamps melt into their mean. */
+float lampsIn(vec2 at, float chance, float px) {
+  vec2 cell = floor(at);
+  vec3 h = hash33(vec3(cell, 5.0));
+  float r = clamp(px * 1.3, 0.16, 0.30), d = length(at - cell - 0.32 - 0.36 * h.xy);
+  float lamp = smoothstep(h.z, h.z + 0.03, chance) * smoothstep(r, r * 0.25, d) * (0.5 + 0.9 * fract(h.x * 17.0));
+  return mix(lamp, chance * 0.13, smoothstep(0.35, 0.9, px));
+}
+#else
+#define TOWN_HAZE 0.85
+#endif
 
 vec3 ground(vec3 n, vec3 view, float calm) {
   vec2 uv = skinUv(n, uSpin);
@@ -81,7 +102,11 @@ vec3 ground(vec3 n, vec3 view, float calm) {
   vec4 paint = texture(uPaint, uv, bias);
   vec4 mask = texture(uMask, uv, bias);
   // The same height map again, much finer: keeps the ground crisp where the painted texture runs out of pixels.
+#ifdef LOW
+  float grain = 0.0;
+#else
   float grain = texture(uMask, uv * 7.0).g - 0.4;
+#endif
   vec3 albedo = paint.rgb * paint.rgb * (1.0 + grain * 0.35 * (1.0 - paint.a) * (1.0 - calm * 0.7));
 
   float facing = max(dot(n, view), 0.0);
@@ -97,7 +122,11 @@ vec3 ground(vec3 n, vec3 view, float calm) {
 
   vec2 cuv = skinUv(n, vec2(uCloudSpin.x, 0.0)), wuv = skinUv(n, vec2(uCloudSpin.y, uCloudSpin.z)) * 1.7;
   vec2 lift = toSun * uLift;                      // longer, and a storm's eye shows up twice
+#ifdef LOW
+  float edge = 0.0;
+#else
   float edge = texture(uMask, cuv * 5.0, bias).a - 0.5;
+#endif
   float cloud = texture(uMask, cuv, bias).b;
   cloud = smoothstep(0.08, 0.95, cloud + edge * 0.30 * (1.0 - abs(cloud * 2.0 - 1.0))) * uCloudiness;
   float wisp = texture(uMask, wuv, bias).a * 0.42 * uCloudiness;
@@ -118,13 +147,34 @@ vec3 ground(vec3 n, vec3 view, float calm) {
 #else
   float night = smoothstep(0.06, -0.05, sunUp);
   float twinkle = 0.86 + 0.14 * sin(uTime * 2.3 + dot(floor(uv * 900.0), vec2(1.7, 2.9)));
+#ifdef TOWNS
+  // Here the texture says how many people live where. Street lamps are drawn at the screen's own sharpness, and more
+  // people means more of them, not brighter ones.
+  vec2 streets = uv * 620.0, avenues = uv * 270.0;
+  float px = max(length(dFdx(streets)), length(dFdy(streets)));
+  float lamps = 0.0;
+  float crowd = mask.r * (0.45 + 0.9 * mask.r) * uLights;
+  if (crowd * night > 0.001) lamps = lampsIn(streets, crowd * 2.0, px) + lampsIn(avenues + 7.0, crowd * 1.4, px * 0.44) * 1.6;
+  vec3 glow = uLightColor * (lamps * (0.8 + 0.6 * mask.r) + crowd * mask.r * 0.13) * night * twinkle;
+#else
   vec3 glow = uLightColor * mask.r * night * twinkle * uLights;
+#endif
+#endif
+#ifndef LAVA
+  glow *= 1.0 - 0.75 * cloud;                     // lava burns through; a street lamp does not
 #endif
   col += glow * (1.0 - calm * 0.35);
 
+  // Towns under a cloud are a soft glow in it, not points on top of it.
+#if defined(LOW) || defined(LAVA)
+  vec3 below = glow * 0.25;
+#else
+  vec3 below = uLightColor * texture(uMask, uv, 4.5).r * night * uLights * TOWN_HAZE;
+#endif
+
   // Clouds: brighter on the side that faces the sun, with the ground's light under thin parts.
   float puff = clamp((cloud - shade * 0.95) * 1.9 + 0.62 + edge * 0.55, 0.15, 1.15);
-  vec3 cloudLit = mix(uAir * 0.55 + 0.12, vec3(1.0), puff) * sunlight * day * 0.92 + uAir * 0.05 + glow * 0.25;
+  vec3 cloudLit = mix(uAir * 0.55 + 0.12, vec3(1.0), puff) * sunlight * day * 0.92 + uAir * 0.05 + below;
   float cover = clamp(cloud + wisp * (1.0 - cloud), 0.0, 1.0);
   col = mix(col, cloudLit, cover * mix(0.94, 0.72, calm));
 
@@ -193,8 +243,12 @@ void main() {
 
   // Glare lives in the lens, so it lies over sky and ground alike.
   float glare = exp(-toSun * 26.0) * 0.85 + exp(-toSun * 8.0) * 0.16;
+#ifdef LOW
+  float rays = 0.14;
+#else
   float angle = atan(dot(rd - uSunSky * sunDot, uView0), dot(rd - uSunSky * sunDot, uView1));
   float rays = pow(0.5 + 0.5 * noise(vec3(cos(angle) * 5.0, sin(angle) * 5.0, uTime * 0.12)), 3.0);
+#endif
   col += uSunColor * mix(vec3(1.0), uDawn, 0.45) * (glare + rays * exp(-toSun * 11.0) * 0.55) * uSunPower;
 
   if (uHeat > 0.0) {
@@ -229,20 +283,31 @@ export interface PlanetLook {
 /** The camera at rest: what the planet is hung from. */
 export interface RestView { pos: THREE.Vector3; right: THREE.Vector3; up: THREE.Vector3; forward: THREE.Vector3; tanX: number; tanY: number }
 
+type Kind = 'plain' | 'LAVA' | 'RING' | 'TOWNS';
+const KINDS: readonly Kind[] = ['plain', 'LAVA', 'RING', 'TOWNS'];
+const WIDE = { span: 2.7, freq: 3.0 }, CLOSE = { span: 0.98, freq: 8.5 };      // a whole globe behind a menu, or the ground under a battle
+const STRIP = 32;                        // rows painted ahead of time in one frame
+
 const RADIUS = 600;                      // world units; far enough that parallax against the ships feels vast
 
 export class Planet {
-  readonly mesh: THREE.Mesh;
+  readonly mesh: THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>;
   readonly sunSky = new THREE.Vector3(0, 1, 0);
   readonly centre = new THREE.Vector3();
-  private readonly material: THREE.ShaderMaterial;
+  private readonly materials = new Map<string, THREE.ShaderMaterial>();
   private readonly uniforms;
-  private readonly skins = new Map<string, Surface>();
+  private readonly painter: SurfacePainter;
+  /** The skin on show, and the one the next picture will need. */
+  private worn: Surface | null = null;
+  private next: Surface | null = null;
+  private kind: Kind = 'plain';
+  private low = false;
   private readonly geometry = fullscreenTriangle();
   private readonly axis = { x: new THREE.Vector3(), y: new THREE.Vector3(), z: new THREE.Vector3() };
   private readonly tilt = new THREE.Matrix4();
 
-  constructor(private readonly renderer: THREE.WebGLRenderer) {
+  constructor(renderer: THREE.WebGLRenderer) {
+    this.painter = new SurfacePainter(renderer);
     const color = (): { value: THREE.Color } => ({ value: new THREE.Color() });
     this.uniforms = {
       uTan: { value: new THREE.Vector2(1, 1) }, uView: { value: new THREE.Matrix3() }, uView0: { value: new THREE.Vector3(1, 0, 0) },
@@ -254,33 +319,55 @@ export class Planet {
       uCalm: { value: 1 }, uShade: { value: 0 }, uLift: { value: 0 }, uBlue: { value: 0 }, uHeat: { value: 0 }, uSunSize: { value: 0.02 }, uSunPower: { value: 1 }, uTime: { value: 0 },
       uRingAxis: { value: new THREE.Vector3(0, 1, 0) }, uRingSpan: { value: new THREE.Vector2(1.3, 2) },
     };
-    this.material = new THREE.ShaderMaterial({
-      glslVersion: THREE.GLSL3, vertexShader: VERTEX, fragmentShader: `uniform vec3 uView0;\nuniform vec3 uView1;\n${FRAGMENT}`,
-      uniforms: this.uniforms, depthTest: false, depthWrite: false,
-    });
-    this.mesh = new THREE.Mesh(this.geometry, this.material);
+    this.mesh = new THREE.Mesh(this.geometry, this.material('plain'));
     this.mesh.frustumCulled = false;
     this.mesh.renderOrder = -100;
   }
 
   get u(): typeof this.uniforms { return this.uniforms; }
 
+  /** One shader per kind of planet, kept: switching regions must not build one in the middle of a jump. */
+  private material(kind: Kind, low = this.low): THREE.ShaderMaterial {
+    const key = `${kind}/${low}`;
+    let m = this.materials.get(key);
+    if (!m) {
+      const defines: Record<string, string> = {};
+      if (kind !== 'plain') defines[kind] = '';
+      if (low) defines['LOW'] = '';
+      m = new THREE.ShaderMaterial({
+        glslVersion: THREE.GLSL3, vertexShader: VERTEX, fragmentShader: `uniform vec3 uView0;\nuniform vec3 uView1;\n${FRAGMENT}`, defines,
+        uniforms: this.uniforms, depthTest: false, depthWrite: false,
+      });
+      this.materials.set(key, m);
+    }
+    return m;
+  }
+
+  /** Every kind of planet, full and plain, as something to compile ahead of time. Never drawn. */
+  rehearsal(): THREE.Object3D {
+    return new THREE.Group().add(...KINDS.flatMap((k) => [true, false].map((low) => new THREE.Mesh(this.geometry, this.material(k, low)))));
+  }
+
+  setLow(on: boolean): void {
+    this.low = on;
+    this.mesh.material = this.material(this.kind);
+  }
+
   dress(region: number, look: PlanetLook, wide: boolean, size: number): void {
-    const span = wide ? 2.7 : 0.98, freq = wide ? 3.0 : 8.5, key = `${region}/${wide}/${size}`;
-    let skin = this.skins.get(key);
-    if (!skin) {
-      // Two skins are kept (a battle's and the menu's), so going back and forth to the map paints nothing.
-      if (this.skins.size >= 2) {
-        const oldest = this.skins.keys().next().value!;
-        this.skins.get(oldest)!.target.dispose();
-        this.skins.delete(oldest);
-      }
-      skin = paintSurface(this.renderer, region, span, freq, size);
-      this.skins.set(key, skin);
+    const { span, freq } = wide ? WIDE : CLOSE;
+    // One that is finer than asked for will do: stepping down in the middle of a battle must not paint a planet.
+    const same = (s: Surface | null): s is Surface => s !== null && s.region === region && s.span === span && s.size >= size;
+    if (!same(this.worn)) {
+      // Going back and forth between a menu and a battle swaps the two skins and paints nothing.
+      const next = same(this.next) ? this.next : this.painter.begin(region, span, freq, size);
+      if (this.next !== next) this.next?.target.dispose();
+      this.painter.paint(next, size);
+      this.next = this.worn;
+      this.worn = next;
     }
     const u = this.uniforms;
-    u.uPaint.value = skin.target.textures[0]!;
-    u.uMask.value = skin.target.textures[1]!;
+    u.uPaint.value = this.worn!.target.textures[0]!;
+    u.uMask.value = this.worn!.target.textures[1]!;
     u.uSpan.value = span;
     u.uSunColor.value.set(look.sun); u.uAir.value.set(look.air); u.uDawn.value.set(look.dawn);
     u.uSkyLow.value.set(look.skyLow); u.uSkyHigh.value.set(look.skyHigh); u.uNebula.value.set(look.nebula);
@@ -290,14 +377,30 @@ export class Planet {
     u.uShade.value = look.shade;
     u.uSunSize.value = look.sunSize;
     if (look.ring) u.uRingSpan.value.set(...look.ring.span);
-    const defines: Record<string, string> = {};
-    if (region === 1) defines['LAVA'] = '';
-    if (look.ring) defines['RING'] = '';
-    // Rebuild the shader only when the kind of planet changes, not on every battle.
-    if (Object.keys(defines).join() !== Object.keys(this.material.defines ?? {}).join()) {
-      this.material.defines = defines;
-      this.material.needsUpdate = true;
-    }
+    this.kind = region === 1 ? 'LAVA' : region === 3 ? 'TOWNS' : look.ring ? 'RING' : 'plain';
+    this.mesh.material = this.material(this.kind);
+  }
+
+  /** Start on the skin the next picture will need. work() paints it. */
+  prepare(region: number, wide: boolean, size: number): void {
+    const { span, freq } = wide ? WIDE : CLOSE;
+    for (const s of [this.worn, this.next]) if (s && s.region === region && s.span === span && s.size >= size) return;
+    this.next?.target.dispose();
+    this.next = this.painter.begin(region, span, freq, size);
+  }
+
+  /** A few rows of the next skin. True when there is nothing left to paint. */
+  work(): boolean {
+    if (!this.next || this.next.rows >= this.next.size) return true;
+    if (this.painter.ready(this.next)) this.painter.paint(this.next, STRIP);
+    return false;
+  }
+
+  /** The graphics card lost everything: what was painted once is gone. */
+  forget(): void {
+    this.worn?.target.dispose();
+    this.next?.target.dispose();
+    this.worn = this.next = null;
   }
 
   /** Hang the planet and sun in the frame of a resting camera. */
@@ -335,8 +438,9 @@ export class Planet {
   }
 
   dispose(): void {
-    for (const s of this.skins.values()) s.target.dispose();
-    this.material.dispose();
+    this.forget();
+    this.painter.dispose();
+    for (const m of this.materials.values()) m.dispose();
     this.geometry.dispose();
   }
 }
