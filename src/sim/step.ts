@@ -843,7 +843,7 @@ export function newState(opts: { you: BodySeed; others: BodySeed[]; gate: number
   const s: State = {
     tick: 0, nextId: 1, bodies: [], youBody: 0, act: null, trace: 0, traceMax: TUNE.trace * BEAT, traceFrom: null,
     gateAt: opts.gate * BEAT, waves: opts.waves ?? [], flare: opts.flare ?? null, entry: opts.entry ?? null,
-    mods: { lowOrbit: false, patches: [], ...opts.mods }, over: null, events: [], combos: [], shake: [],
+    mods: { lowOrbit: false, patches: [], ...opts.mods }, over: null, events: [], combos: [], shake: [], lost: 0, killer: null,
   };
   s.youBody = addBody(s, opts.you).id;
   for (const o of opts.others) addBody(s, o);

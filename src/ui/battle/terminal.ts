@@ -59,13 +59,15 @@ export class Terminal {
     if (on) { this.input.value = ''; this.browsing = this.history.length; this.input.focus(); } else this.input.blur();
   }
 
-  echo(a: Action, s: State): void {
+  echo(a: Action, s: State): string {
     if (a.type === 'wait') {
       // Holding SPACE is one long sleep, not a page of short ones.
       this.slept += a.beats;
-      if (this.slept > a.beats) { this.want = `sleep ${this.slept}`; this.typed = this.want.length; this.quiet = 0; setText(this.text, this.want); return; }
+      if (this.slept > a.beats) { this.want = `sleep ${this.slept}`; this.typed = this.want.length; this.quiet = 0; setText(this.text, this.want); return this.want; }
     } else this.slept = 0;
-    this.print(commandText(a, s));
+    const line = commandText(a, s);
+    this.print(line);
+    return line;
   }
 
   private print(text: string): void {

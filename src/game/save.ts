@@ -1,11 +1,12 @@
 import type { Run } from '../sim/run';
+import type { Quality } from './contracts';
 import type { ComboId, FileKind } from '../sim/types';
 import { BASE_UNLOCKED } from '../sim/run';
 
 const RUN_KEY = 'arrival/run/v1';
 const META_KEY = 'arrival/meta/v1';
 
-export interface Settings { music: number; effects: number; reducedMotion: boolean; quality: 'low' | 'high' }
+export interface Settings { music: number; effects: number; muted: boolean; reducedMotion: boolean; quality: Quality }
 
 /** What outlives a run. */
 export interface Meta {
@@ -23,7 +24,7 @@ export interface Meta {
 const fresh = (): Meta => ({
   minor: 0, runs: 0, homes: 0, landed: 0, unlocked: BASE_UNLOCKED.slice(), starts: ['tug'], combos: [], opened: false,
   settings: {
-    music: 0.7, effects: 0.9, quality: 'high',
+    music: 0.7, effects: 0.9, muted: false, quality: 'auto',
     reducedMotion: typeof matchMedia !== 'undefined' && matchMedia('(prefers-reduced-motion: reduce)').matches,
   },
 });

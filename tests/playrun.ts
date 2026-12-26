@@ -60,7 +60,7 @@ export interface Leg { col: number; kind: string; opening: State; report: Report
 export interface RunReport { won: boolean; systems: number; diedIn: string | null; people: number; install: number; legs: Leg[]; run: Run }
 
 export function playRun(seed: string, skill: Skill, opts: { filter?: Filter; start?: string; unlocked?: FileKind[]; beta?: number } = {}): RunReport {
-  const run = newRun(seed, '1.0', opts.unlocked, opts.start, opts.beta);
+  const run = newRun(seed, '1.0', { ...(opts.unlocked ? { unlocked: opts.unlocked } : {}), ...(opts.start ? { start: opts.start } : {}), beta: opts.beta ?? 0 });
   const rng = makeRng(run.seed ^ 0x5bd1e995);
   const legs: Leg[] = [];
   let node: MapNode | undefined;

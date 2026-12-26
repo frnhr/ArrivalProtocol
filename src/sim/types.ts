@@ -82,6 +82,8 @@ export interface State {
   events: Event[];                 // drained by whoever drives the ticks
   combos: ComboId[];               // every combo scored this battle, in order
   shake: number[];                 // ticks of recent booms (chain combo)
+  lost: number;                    // people who died this battle
+  killer: string | null;           // what last hurt your ship, as a path: "TWIN / gun.sys"
 }
 
 export type ComboId =
@@ -105,7 +107,10 @@ export type Event =
   | { k: 'freed'; body: number; crew: number }
   | { k: 'infected'; body: number }
   | { k: 'eaten'; body: number; file: number; kind: FileKind }
-  | { k: 'steal'; from: number; to: number; file: number; kind: FileKind }
+  | { k: 'steal'; from: number; to: number; file: number; kind: FileKind; scoop?: boolean }   // scoop: your own ship flew past it and took it
+  | { k: 'lit'; body: number; file: number }             // you planted a bomb in a white ship: its fuse burns
+  | { k: 'sleep'; body: number }
+  | { k: 'lost'; body: number; crew: number; x: number; z: number }   // a ship died with people aboard
   | { k: 'forged'; body: number; file: number }
   | { k: 'redirect'; from: number; to: number }
   | { k: 'hop'; from: number; to: number }

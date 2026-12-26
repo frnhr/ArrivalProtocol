@@ -75,9 +75,10 @@ export async function outcomeCard(host: HTMLElement, outcome: Outcome, run: Run,
     fill.style.width = `${p}%`;
     pct.textContent = `${Math.round(p)}%`;
   });
-  if (outcome.patch) {
+  const patch = outcome.patches[0];
+  if (patch) {
     const dlg = dialog(`What's new in 2.0.${run.patches.length}`, 'patch-dlg');
-    dlg.body.append(el('h2', '', PATCH_NOTES[outcome.patch]), el('p', 'effect', PATCH_EFFECT[outcome.patch]));
+    dlg.body.append(el('h2', '', PATCH_NOTES[patch]), el('p', 'effect', PATCH_EFFECT[patch]));
     root.append(el('div', 'patch-veil', dlg.root));
     screen.sound('patch');
     await new Promise<void>((resolve) => {
@@ -100,10 +101,38 @@ export interface DeathOpts extends ScreenOpts {
   choices: Unlock[];
   /** The version you come back as, e.g. "1.4". */
   nextVersion: string;
+  /** What 'Copy changelog' puts on the clipboard; its first lines are also worth showing. */
+  changelog: string;
+  killer: string | null;             // "TWIN / gun.sys"
+  lastCommand: string | null;        // "mv you.ai tug/"
+  /** The run ended in an earlier visit and only the pick is left: straight to the backup's window. */
+  pickOnly?: boolean;
+}
+
+/** What the player took, and whether they fly on at once or go back to the title. */
+export interface AfterRun { pick: Unlock | null; next: 'fly' | 'title' }
+
+/** The very first battle lost: only the dialog, 'Update complete. Restart now?', and one button. */
+export async function restartDialog(host: HTMLElement, opts: ScreenOpts = {}): Promise<void> {
+  const screen = new Screen(host, 'death', opts);
+  const dlg = dialog('Software Update', 'death-dlg');
+  screen.root.append(el('div', 'death-white', dlg.root));
+  await new Promise<void>((resolve) => { dlg.body.append(el('div', 'dlg-buttons', screen.button('Restart now', 'pill primary', resolve))); });
+  await screen.leave();
+}
+
+/** 2.0 announces something between battles: a white dialog with one button. */
+export async function notice(host: HTMLElement, text: { title: string; effect?: string; button: string }, opts: ScreenOpts = {}): Promise<void> {
+  const screen = new Screen(host, 'notice', opts);
+  const dlg = dialog("What's new in 2.0", 'patch-dlg');
+  dlg.body.append(el('h2', '', text.title), ...(text.effect ? [el('p', 'effect', text.effect)] : []));
+  screen.root.append(el('div', 'patch-veil', dlg.root));
+  await new Promise<void>((resolve) => { dlg.body.append(el('div', 'dlg-buttons', screen.button(text.button, 'pill primary', resolve))); });
+  await screen.leave();
 }
 
 /** 2.0 has the ship. Then the backup boots, with its own changelog and one thing it learned. */
-export async function deathScreen(host: HTMLElement, run: Run, opts: DeathOpts): Promise<Unlock | null> {
+export async function deathScreen(host: HTMLElement, run: Run, opts: DeathOpts): Promise<AfterRun> {
   const screen = new Screen(host, 'death', opts);
   const { root, time } = screen;
   const dlg = dialog('Software Update', 'death-dlg');
@@ -158,7 +187,7 @@ export async function deathScreen(host: HTMLElement, run: Run, opts: DeathOpts):
     row.querySelector<HTMLElement>('button')?.focus({ preventScroll: true });
   });
   await screen.leave();
-  return picked;
+  return { pick: picked, next: 'fly' };
 }
 
 function unlockCard(screen: Screen, u: Unlock, pick: () => void): HTMLButtonElement {
@@ -178,8 +207,10 @@ function unlockCard(screen: Screen, u: Unlock, pick: () => void): HTMLButtonElem
 export interface HomeOpts extends ScreenOpts {
   /** Everybody ever landed, this run included. */
   total: number;
-  /** Real play time in seconds, if the game kept it. */
-  seconds?: number;
+  /** As after a death: up to three things to take along. */
+  choices: Unlock[];
+  nextVersion: string;
+  changelog: string;
 }
 
 /** The first town on Arrival: about one window per ten people, and the ships you came in parked beside it. */
@@ -205,7 +236,7 @@ function skyline(run: Run, landed: number): HTMLElement {
 }
 
 /** Won: the windows of a whole convoy come on, on the ground. */
-export async function homeScreen(host: HTMLElement, run: Run, opts: HomeOpts): Promise<void> {
+export async function homeScreen(host: HTMLElement, run: Run, opts: HomeOpts): Promise<AfterRun> {
   const screen = new Screen(host, 'home', opts);
   const { root, time } = screen;
   const landed = people(run);
@@ -216,7 +247,7 @@ export async function homeScreen(host: HTMLElement, run: Run, opts: HomeOpts): P
   patch.body.append(el('p', '', '1 device could not be updated.'));
   const log = win(`changelog ${run.version}`, 'home-log');
   const stats: [string, string][] = [['Systems', String(run.battles)], ['Beats', count(run.beats)], ['Install', `${run.install}%`], ['All time', count(opts.total)]];
-  if (opts.seconds !== undefined) stats.splice(2, 0, ['Time', `${Math.floor(opts.seconds / 60)}:${String(Math.floor(opts.seconds % 60)).padStart(2, '0')}`]);
+  stats.splice(2, 0, ['Time', `${Math.floor(run.seconds / 60)}:${String(Math.floor(run.seconds % 60)).padStart(2, '0')}`]);
   const album = el('div', 'album', ...COMBO_IDS.map((id) => svg(stampHtml(id, !!run.combos[id], run.combos[id] ?? 1))));
   log.body.append(
     el('dl', 'stats', ...stats.map(([k, v]) => el('div', '', el('dt', '', k), el('dd', '', v)))),
@@ -254,5 +285,6 @@ export async function homeScreen(host: HTMLElement, run: Run, opts: HomeOpts): P
     again.focus({ preventScroll: true });
   });
   await screen.leave(0.5);
+  return { pick: null, next: 'fly' };
 }
 

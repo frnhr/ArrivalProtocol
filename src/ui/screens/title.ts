@@ -1,3 +1,5 @@
+import type { Film, ScreenSpot } from '../../game/contracts';
+import type { FileKind } from '../../sim/types';
 import type { HullKind } from '../../sim/types';
 import { icon } from '../icons';
 import { ease } from './clock';
@@ -8,9 +10,17 @@ export type TitleChoice = 'start' | 'resume' | 'daily' | 'install' | 'settings';
 export interface TitleOpts extends ScreenOpts {
   version: string;
   peopleLanded: number;
-  hasSave: boolean;
-  /** Files and hulls found so far; 0 hides the line. */
-  unlockCount: number;
+  /** The run waiting to go on, if any. Starting a new one over it is asked about first. */
+  save: { version: string; install: number; people: number; systems: number } | null;
+  /** Today's shared run; null hides the button (nobody starts with it). `people` is what today's finished run brought home. */
+  daily: { label: string; state: 'new' | 'running' | 'done'; people: number } | null;
+  /** Files and hulls found beyond the first ones; n = 0 hides the line. */
+  found: { n: number; of: number };
+  muted: boolean;
+  onMute: () => boolean;             // toggles and returns whether it is muted now
+  /** Where the stage draws the title's ship, if it does: the folder window hangs there. */
+  shipSpot?: () => ScreenSpot | null;
+  ship: { name: string; files: readonly FileKind[] };
   /** Skip the entrance when coming back from settings. */
   quick?: boolean;
 }
@@ -48,9 +58,9 @@ export async function titleScreen(host: HTMLElement, opts: TitleOpts): Promise<T
     const install = screen.button('Install now', 'pill', () => resolve('install'));
     const later = screen.button('Remind me later', 'pill primary', () => resolve('start'));
     dlg.body.append(el('div', 'dlg-buttons', install, later));
-    if (opts.hasSave) foot.append(screen.button('Continue', 'small resume', () => resolve('resume')));
+    if (opts.save) foot.append(screen.button('Continue', 'small resume', () => resolve('resume')));
     foot.append(screen.button('Daily seed', 'small', () => resolve('daily')), screen.button('Settings', 'small', () => resolve('settings')));
-    if (opts.unlockCount) foot.append(el('span', 'found', `${opts.unlockCount} found`));
+    if (opts.found.n) foot.append(el('span', 'found', `${opts.found.n} of ${opts.found.of} found`));
     foot.append(el('span', 'you-are', opts.version));
 
     // It creeps for as long as you look at it, and the title bleaches with it. It never quite arrives.
@@ -122,7 +132,7 @@ const CONVOY: [HullKind, number, number, number][] = [
  * What happened, without a word from you: the update goes from ship to ship, the windows go out, one ship is left.
  * Seven seconds; any key or click ends it.
  */
-export async function openingFilm(host: HTMLElement, opts: ScreenOpts = {}): Promise<void> {
+export async function openingFilm(host: HTMLElement, opts: ScreenOpts & { film?: Film } = {}): Promise<void> {
   const screen = new Screen(host, 'film', opts);
   const { root, time } = screen;
   const ships = CONVOY.map(([kind, x, y, width]) => {

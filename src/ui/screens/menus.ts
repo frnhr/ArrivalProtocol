@@ -1,9 +1,21 @@
+import type { Quality } from '../../game/contracts';
+import type { FileKind } from '../../sim/types';
 import { el, Screen, win, type ScreenOpts } from './kit';
 
 export type PauseChoice = 'resume' | 'settings' | 'quit';
 
 /** Over a battle or the map. Esc closes it again. */
-export async function pauseMenu(host: HTMLElement, opts: ScreenOpts = {}): Promise<PauseChoice> {
+export interface PauseOpts extends ScreenOpts {
+  /** What is going on underneath: "Gale / TIDEWATER", your folder, the people with you and safe, the bar. */
+  place?: string;
+  files?: readonly FileKind[];
+  people?: number;
+  install?: number;
+  /** The game moved on without the menu: close it as if the player had resumed. */
+  signal?: AbortSignal;
+}
+
+export async function pauseMenu(host: HTMLElement, opts: PauseOpts = {}): Promise<PauseChoice> {
   const screen = new Screen(host, 'pause', opts);
   const w = win('paused', 'menu-win');
   screen.root.append(w.root);
@@ -20,7 +32,7 @@ export async function pauseMenu(host: HTMLElement, opts: ScreenOpts = {}): Promi
   return choice;
 }
 
-export interface Settings { music: number; effects: number; reducedMotion: boolean; quality: 'low' | 'high' }
+export interface Settings { music: number; effects: number; muted: boolean; reducedMotion: boolean; quality: Quality }
 export interface SettingsOpts extends ScreenOpts {
   /** After every change, with a fresh object. */
   onChange: (s: Settings) => void;

@@ -3,7 +3,7 @@ import '@fontsource/jetbrains-mono/latin-700.css';
 import '@fontsource/chakra-petch/latin-700.css';
 import '../tokens.css';
 import './battle.css';
-import type { BattleUi, Frame, Hand, Stage, UiHit } from '../../game/contracts';
+import type { BattleUi, Frame, Hand, Hint, Stage, UiHit } from '../../game/contracts';
 import { FILES } from '../../sim/files';
 import { bodyById, check, findFile, isWhite } from '../../sim/step';
 import type { Action, Body, Event, FileInst, State } from '../../sim/types';
@@ -28,8 +28,16 @@ export interface BattleHud extends BattleUi {
   setInstall(pct: number): void;
   setMuted(on: boolean): void;
   setReducedMotion(on: boolean): void;
-  /** Show, on a loop, a ghost hand dragging a file to a body (null: into open space). Any real move ends it. */
-  demo(fromFile: number, toBody: number | null): void;
+  /** Everybody already safe or not on this field: the counter shows them together with the people here. */
+  setPeople(elsewhere: number): void;
+  /** The order that waits for the running one to end; null when none does. */
+  setQueued(a: Action | null): void;
+  /** The pointer rests on the clock: show what letting time run would do. */
+  onPeek: ((on: boolean) => void) | null;
+  /** 2.0 says something: for its sound. */
+  onNote: (() => void) | null;
+  /** Show, on a loop, a ghost hand doing one thing. Any real move ends it. */
+  demo(hint: Hint): void;
   stopDemo(): void;
   dispose(): void;
 }
@@ -376,7 +384,7 @@ export function createBattleUi(host: HTMLElement, stage: Stage): BattleHud {
 
   const ui: BattleHud = {
     element: root,
-    onJump: null, onPause: null, onMute: null, onCommand: null,
+    onJump: null, onPause: null, onMute: null, onCommand: null, onPeek: null, onNote: null,
 
     open(s) {
       root.hidden = false;
@@ -440,12 +448,14 @@ export function createBattleUi(host: HTMLElement, stage: Stage): BattleHud {
         : { kind: 'folder', body: best.id, index: at.row };
     },
 
-    echo(a, s) { demo.stop(); terminal.echo(a, s); },
+    echo(a, s) { demo.stop(); return terminal.echo(a, s); },
     refuse(text, x, y) { effects.word(text, x, y); },
     setInstall(pct) { bars.setInstall(pct); },
     setMuted(on) { bars.setMuted(on); },
     setReducedMotion(on) { effects.reduced = on; root.classList.toggle('calm', on); },
-    demo(fromFile, toBody) { if (current) demo.start(fromFile, toBody, fileById(current, fromFile)); },
+    demo(hint) { if (current && hint !== 'gate') demo.start(hint.file, hint.to, fileById(current, hint.file)); },
+    setPeople() { /* track C */ },
+    setQueued() { /* track C */ },
     stopDemo() { demo.stop(); },
 
     close() {

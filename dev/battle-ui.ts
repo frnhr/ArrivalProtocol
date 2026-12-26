@@ -99,7 +99,7 @@ function flatStage(host: HTMLElement): Stage {
       }
       return { body, file: null, arrow: head, gate: false };
     },
-    cue: instant, idle() { /* not a menu */ }, setQuality() { /* flat */ }, setReducedMotion() { /* flat */ },
+    cue: instant, idle() { /* not a menu */ }, setQuality() { /* flat */ }, dim() { /* flat */ }, portrait: async () => '', film() { throw new Error('no film here'); }, setReducedMotion() { /* flat */ },
   };
 }
 
@@ -215,7 +215,7 @@ Object.assign(window, {
   __point(x: number, y: number) { pointer = { x, y }; },
   __combo(id: ComboId, name: string) { ui.events([{ k: 'combo', id, body: body(name).id }], state); },
   __event(e: Event) { ui.events([e], state); },
-  __demo(from: string, kind: FileKind, to: string | null) { ui.demo(file(body(from), kind), to === null ? null : body(to).id); },
+  __demo(from: string, kind: FileKind, to: string | null) { ui.demo({ file: file(body(from), kind), to: to === null ? null : body(to).id }); },
   __state: () => state, __ui: ui,
 });
 

@@ -291,7 +291,7 @@ export function runBattle(opening: State, deps: BattleDeps): Battle {
     if (ready && deps.demo && !demoShown && hand.kind === 'none' && !state.act && (idleFor += dt) > DEMO_AFTER) {
       const d = deps.demo(state);
       demoShown = true;
-      if (d) ui.demo(d.file, d.to);
+      if (d) ui.demo(d);
     }
     // An undo.exe aboard is a second life: the move that killed you never happened.
     if (state.over === 'dead' && overFor > 1.1 && !script && rewind()) { requestAnimationFrame(frame); return; }

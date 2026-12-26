@@ -30,7 +30,14 @@ export interface Run {
   battles: number;
   beta: number;                    // difficulty steps above the normal game
   done: null | 'dead' | 'home';
+  lost: number;                    // people who died on the way
+  seconds: number;                 // real play time
+  daily: string | null;            // the date of a daily run, "2026-12-25"
+  fresh: FileKind | null;          // the file just unlocked: the first battle puts it on the field
+  scouted: Ship[];                 // the fleet as it left the last battle: what the director judges the next boards by
 }
+
+export interface RunOpts { unlocked?: FileKind[]; start?: string; beta?: number; daily?: string | null; fresh?: FileKind | null }
 
 export const COLS = 13;
 export const REGION_OF = (col: number): number => (col >= 12 ? 3 : Math.floor(col / 4));
@@ -50,7 +57,8 @@ export const STARTS: { id: string; name: string; hull: HullKind; files: FileKind
 export const BASE_UNLOCKED: FileKind[] = ['clock', 'rm', 'zip', 'engine', 'shield', 'sleep', 'undo'];
 export const UNLOCKABLE: FileKind[] = LOOT.filter((k) => !BASE_UNLOCKED.includes(k));
 
-export function newRun(seedText: string, version: string, unlocked: FileKind[] = BASE_UNLOCKED, start = 'tug', beta = 0): Run {
+export function newRun(seedText: string, version: string, opts: RunOpts = {}): Run {
+  const { unlocked = BASE_UNLOCKED, start = 'tug', beta = 0, daily = null, fresh = null } = opts;
   const seed = hashSeed(seedText);
   const rng = makeRng(seed);
   const names = rng.shuffle(NAMES);
@@ -80,8 +88,9 @@ export function newRun(seedText: string, version: string, unlocked: FileKind[] =
     for (const t of there) if (!here.some((n) => n.next.includes(t.id))) here[Math.min(here.length - 1, t.row)]!.next.push(t.id);
   }
   const s = STARTS.find((q) => q.id === start) ?? STARTS[0]!;
+  const ship = (): Ship => ({ hull: s.hull, name: s.name, files: s.files.slice(), crew: 0 });
   return {
-    seed, version, nodes, at: null, visited: [], fleet: [{ hull: s.hull, name: s.name, files: s.files.slice(), crew: 0 }], safe: 0, install: 1,
+    seed, version, nodes, at: null, visited: [], fleet: [ship()], scouted: [ship()], safe: 0, install: 1, lost: 0, seconds: 0, daily, fresh,
     patches: beta > 0 ? ['returns'] : [], combos: {}, unlocked: unlocked.slice(), beats: 0, battles: 0, beta, done: null,
   };
 }
@@ -109,7 +118,9 @@ export interface Outcome {
   gained: number;                  // new people this battle
   beats: number;
   combos: ComboId[];
-  patch: PatchId | null;           // the rival just answered your favourite trick
+  patches: PatchId[];              // the rival just answered your favourite tricks
+  lost: number;                    // people who died in this battle
+  gift: { ship: string; files: FileKind[] } | null;   // what the crew of a rescued boss built in
   install: number;
 }
 
@@ -169,7 +180,7 @@ export function settle(run: Run, node: MapNode, s: State): Outcome {
   if (node.spec.kind === 'entry') { run.done = 'home'; run.safe = people(run); run.fleet = run.fleet.map((f) => ({ ...f, crew: 0 })); }
   return {
     freed: others.map((b, i) => ({ name: b.name, hull: b.hull, crew: b.crew, follows: i < 2 })),
-    people: people(run), gained: people(run) - before, beats: Math.round(s.tick / BEAT), combos: s.combos.slice(), patch, install: run.install,
+    people: people(run), gained: people(run) - before, beats: Math.round(s.tick / BEAT), combos: s.combos.slice(), patches: patch ? [patch] : [], lost: s.lost, gift: null, install: run.install,
   };
 }
 

@@ -1,3 +1,4 @@
+import type { Portrait } from '../../game/contracts';
 import type { Sound } from '../../game/contracts';
 import { ease, Timeline } from './clock';
 
@@ -5,6 +6,8 @@ export type UiSound = Parameters<Sound['ui']>[0];
 export interface ScreenOpts {
   onSound?: (name: UiSound) => void;
   reducedMotion?: boolean;
+  /** Pictures of the real 3D ships. Without it (dev pages) the flat drawings stand in. */
+  portrait?: Portrait;
 }
 
 export function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls = '', ...kids: (Node | string)[]): HTMLElementTagNameMap[K] {

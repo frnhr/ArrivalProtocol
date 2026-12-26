@@ -128,7 +128,7 @@ export async function play(host: HTMLElement): Promise<never> {
     endRun(run);
     sound.scene('dead', 0);
     const next = `1.${meta.minor + 1}`;
-    const pick = await deathScreen(screens, run, { ...opts(), choices: unlockChoices(run), nextVersion: next });
+    const pick = await deathScreen(screens, run, { ...opts(), choices: unlockChoices(run), nextVersion: next, changelog: '', killer: null, lastCommand: null }).then((r) => r.pick);
     if (pick?.kind === 'file') meta.unlocked.push(pick.file);
     if (pick?.kind === 'start') meta.starts.push(pick.id);
     meta.minor++;
@@ -138,7 +138,6 @@ export async function play(host: HTMLElement): Promise<never> {
   /** From a map to the end of the run, or to the title. */
   async function voyage(run: Run): Promise<void> {
     debug.run = run;
-    const startedAt = performance.now();
     let before = run.install;
     while (!run.done) {
       const first = run.at === null && !meta.opened;
@@ -176,7 +175,7 @@ export async function play(host: HTMLElement): Promise<never> {
     meta.minor++;
     saveMeta(meta);
     sound.scene('home', 3);
-    await homeScreen(screens, run, { ...opts(), total: meta.landed, seconds: Math.round((performance.now() - startedAt) / 1000) });
+    await homeScreen(screens, run, { ...opts(), total: meta.landed, choices: [], nextVersion: versionOf(meta), changelog: '' });
   }
 
   debug.meta = meta;
@@ -186,18 +185,19 @@ export async function play(host: HTMLElement): Promise<never> {
     sound.scene('title', 0);
     const saved = loadRun();
     const choice = await titleScreen(screens, {
-      ...opts(), version: versionOf(meta), peopleLanded: meta.landed, hasSave: saved !== null,
-      unlockCount: meta.unlocked.length + meta.starts.length, quick,
+      ...opts(), version: versionOf(meta), peopleLanded: meta.landed, quick, muted, onMute: () => (muted = !muted),
+      save: saved && { version: saved.version, install: saved.install, people: people(saved), systems: saved.battles },
+      daily: null, found: { n: 0, of: 0 }, ship: { name: 'TUG', files: ['plate', 'plate', 'engine', 'you'] },
     });
     quick = true;
     if (choice === 'settings') { await settings(); continue; }
     if (choice === 'install') continue;
     if (choice === 'resume' && saved) await voyage(saved);
-    else if (choice === 'daily') await voyage(newRun(`daily ${new Date().toISOString().slice(0, 10)}`, versionOf(meta), LOOT));
+    else if (choice === 'daily') await voyage(newRun(`daily ${new Date().toISOString().slice(0, 10)}`, versionOf(meta), { unlocked: LOOT, daily: new Date().toISOString().slice(0, 10) }));
     else {
       if (!meta.opened) await openingFilm(screens, opts());
       const seed = crypto.getRandomValues(new Uint32Array(1))[0]!.toString(36);
-      await voyage(newRun(seed, versionOf(meta), meta.unlocked, meta.starts[meta.starts.length - 1] ?? 'tug'));
+      await voyage(newRun(seed, versionOf(meta), { unlocked: meta.unlocked, start: meta.starts[meta.starts.length - 1] ?? 'tug' }));
     }
     meta = loadMeta();
     quick = false;

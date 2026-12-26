@@ -14,6 +14,11 @@ export interface MapOpts extends ScreenOpts {
   onFleetChange?: () => void;
   /** Esc or the menu button. The map stays up underneath until this says 'leave'; then mapScreen resolves null. */
   onMenu?: () => Promise<'stay' | 'leave'>;
+  /** Before the first jump: the hulls the player owns, to fly one of them instead. `locked` more are still to be found. */
+  starts?: { owned: string[]; locked: number };
+  onStart?: (id: string) => void;
+  muted?: boolean;
+  onMute?: () => boolean;            // toggles and returns whether it is muted now
 }
 
 const DOCK = 208;                                    // px the fleet keeps at the bottom

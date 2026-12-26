@@ -18,7 +18,7 @@ const FOV = 32;
 const TILT = 50 * DEG;
 /** What must fit: the plane and the gate beside it, with room for a hull that sits on the edge. */
 const FIT = { x: 18.8, xNarrow: 21, near: 10.0, far: -9.2, gateTop: { y: 7.7, z: -10.6 } };
-const CUE_SECONDS: Record<CueName, number> = { arrive: 1.9, hop: 0.75, jump: 1.5, death: 1.9, home: 5.5 };
+const CUE_SECONDS: Record<CueName, number> = { leave: 0.9, arrive: 1.9, hop: 0.75, jump: 1.5, death: 1.9, home: 5.5 };
 const CALM_SECONDS = 0.6;               // every cue under reduced motion: a plain fade
 const ARROW_REACH = 20;                 // px around an arrowhead that still grabs it
 
@@ -50,7 +50,7 @@ function restingPose(aspect: number): { distance: number; aim: number } {
 
 const EMPTY: State = {
   tick: 0, nextId: 1, bodies: [], youBody: 0, act: null, trace: 0, traceMax: 1, traceFrom: null, gateAt: 0, waves: [], flare: null, entry: null,
-  mods: { lowOrbit: false, patches: [] }, over: null, events: [], combos: [], shake: [],
+  mods: { lowOrbit: false, patches: [] }, over: null, events: [], combos: [], shake: [], lost: 0, killer: null,
 };
 
 /** The stage plus what a dev page needs: `auto` off = nothing moves but through frame(); `paint` off = skip the drawing. */
@@ -343,7 +343,10 @@ export function buildStage(host: HTMLElement, makeHulls: (ctx: RenderCtx) => Hul
       Object.assign(shown, { state: EMPTY, alpha: 0, flow: 1, preview: null, hoverBody: null, hoverFile: null });
       world.setRegion(region, { idle: true, lights });
     },
-    setQuality(q) { ctx.quality = q; resize(); },
+    film: () => ({ ships: 0, take() { /* track E */ }, pushIn() { /* track E */ }, end() { /* track E */ } }),
+    dim() { /* track E */ },
+    portrait: async () => { throw new Error('track F'); },
+    setQuality(q) { ctx.quality = q === 'low' ? 'low' : 'high'; resize(); },
     setReducedMotion(on) { ctx.reducedMotion = on; },
     dispose() {
       cancelAnimationFrame(raf);

@@ -135,7 +135,7 @@ test('a run saved as JSON and loaded opens the same battle and plays the same', 
 test('every start ship can play; loot and unlocks agree', () => {
   for (const st of STARTS) {
     assert.ok(st.files.length <= HULLS[st.hull].slots && st.files.includes('you'));
-    const s = openNode(newRun('start', '1.0', BASE_UNLOCKED, st.id), choices(newRun('start', '1.0'))[0]!);
+    const s = openNode(newRun('start', '1.0', { start: st.id }), choices(newRun('start', '1.0'))[0]!);
     invariants(s);
     assert.ok(s.bodies.some(isWhite));
   }

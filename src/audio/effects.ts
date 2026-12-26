@@ -20,7 +20,7 @@ const SOFTWARE = (kind: FileKind): boolean => FILES[kind].cls !== 'part';
 
 const UI: Record<Parameters<Sound['ui']>[0], readonly [SampleName, number]> = {
   hover: ['uiHover', 0.5], pick: ['uiPick', 0.85], drop: ['uiDrop', 0.9], refuse: ['uiRefuse', 0.6], click: ['uiClick', 1.1],
-  open: ['uiOpen', 0.8], patch: ['uiPatch', 0.9], snap: ['uiSnap', 0.95], count: ['uiCount', 0.8], type: ['uiType', 0.65],
+  open: ['uiOpen', 0.8], patch: ['uiPatch', 0.9], snap: ['uiSnap', 0.95], count: ['uiCount', 0.8], type: ['uiType', 0.65], note: ['uiPatch', 0.5], clang: ['clang', 0.9],
 };
 
 export class Effects {
@@ -363,6 +363,7 @@ export class Effects {
         mixer.duck(at, 0.8, 0.8);
         return;
       }
+      case 'lit': case 'sleep': case 'lost': return;
       default: {
         const never: never = e;
         throw new Error(`no sound for ${JSON.stringify(never)}`);

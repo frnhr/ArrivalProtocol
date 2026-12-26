@@ -63,12 +63,16 @@ const menu = async (): Promise<'stay' | 'leave'> => {
     await openSettings();
   }
 };
-const settings = { music: 0.7, effects: 0.9, reducedMotion: false, quality: 'high' as const };
+const settings = { music: 0.7, effects: 0.9, muted: false, reducedMotion: false, quality: 'high' as const };
 const openSettings = (): Promise<void> => settingsPanel(host, settings, { ...opts, onChange: (s) => log(s), onEraseSave: () => log('erased') });
+
+const CHANGELOG = 'ARRIVAL PROTOCOL 1.3\n[######X......] 6 of 13 systems\n1,110 people home, 540 lost\nBest trick: Return to sender x3\nLast command: mv you.ai tug/\nUpdated by: TWIN / gun.sys';
 
 async function main(): Promise<void> {
   await backdrop(show === 'home' ? 3 : Number(q.get('region') ?? 0));
-  const title = (quick = false): Promise<string> => titleScreen(host, { ...opts, version: '1.3', peopleLanded: landed, hasSave: true, unlockCount: 4, quick });
+  const title = (quick = false): Promise<string> => titleScreen(host, { ...opts, version: '1.3', peopleLanded: landed, quick, muted: false, onMute: () => false,
+    save: q.has('save') ? { version: '1.3', install: 25, people: 1840, systems: 4 } : null, daily: { label: '26 Dec', state: 'new', people: 0 }, found: { n: 3, of: 9 },
+    ship: { name: 'TUG', files: ['plate', 'plate', 'engine', 'you'] } });
   if (show === 'title') log(await title());
   if (show === 'film') await openingFilm(host, opts);
   if (show === 'map') {
@@ -78,19 +82,19 @@ async function main(): Promise<void> {
   if (show === 'outcome' || show === 'patch') {
     const run = played(Math.max(1, nodes));
     const o = last!;
-    if (show === 'patch') { o.patch = 'returns'; run.patches = ['returns']; } else o.patch = null;
+    if (show === 'patch') { o.patches = ['returns']; run.patches = ['returns']; } else o.patches = [];
     if (q.has('rich')) { o.combos = (q.get('rich') || 'return,trojan,trojan,crossfire').split(',') as ComboId[]; }
     await outcomeCard(host, o, run, { ...opts, installBefore: before });
   }
   if (show === 'death') {
     const run = played(nodes);
-    log(await deathScreen(host, run, { ...opts, nextVersion: '1.4', choices: [{ kind: 'file', file: UNLOCKABLE[0]! }, { kind: 'start', id: 'dart' }, { kind: 'file', file: 'forge' }] }));
+    log(await deathScreen(host, run, { ...opts, nextVersion: '1.4', changelog: CHANGELOG, killer: 'TWIN / gun.sys', lastCommand: 'mv you.ai tug/', choices: [{ kind: 'file', file: UNLOCKABLE[0]! }, { kind: 'start', id: 'dart' }, { kind: 'file', file: 'forge' }] }));
   }
   if (show === 'home') {
     const run = played(nodes);
     run.combos = { return: 4, trojan: 2, crossfire: 1, hijack: 1, chain: 3, eviction: 1, regift: 1, lastsecond: 2 };
-    run.done = 'home'; run.safe = 3140; run.install = 88; run.battles = 13; run.beats = 412;
-    await homeScreen(host, run, { ...opts, total: landed + 3140, seconds: 1711 });
+    run.done = 'home'; run.safe = 3140; run.install = 88; run.battles = 13; run.beats = 412; run.seconds = 1711;
+    await homeScreen(host, run, { ...opts, total: landed + 3140, nextVersion: '1.4', changelog: CHANGELOG, choices: [{ kind: 'file', file: UNLOCKABLE[0]! }, { kind: 'start', id: 'dart' }, { kind: 'file', file: 'forge' }] });
   }
   if (show === 'pause') log(await pauseMenu(host, opts));
   if (show === 'settings') await openSettings();
@@ -112,7 +116,7 @@ async function main(): Promise<void> {
       if (id === null) return;
       await outcomeCard(host, battle(run, id), run, { ...opts, installBefore: before });
     }
-    await homeScreen(host, run, { ...opts, total: landed });
+    await homeScreen(host, run, { ...opts, total: landed, nextVersion: '1.4', changelog: CHANGELOG, choices: [] });
   }
 }
 void main();

@@ -9,7 +9,7 @@ import './screens.css';
 
 export { titleScreen, openingFilm, type TitleChoice, type TitleOpts } from './title';
 export { mapScreen, type MapOpts } from './map';
-export { outcomeCard, deathScreen, homeScreen, type OutcomeOpts, type DeathOpts, type HomeOpts, type Unlock } from './results';
+export { outcomeCard, deathScreen, homeScreen, restartDialog, notice, type AfterRun, type OutcomeOpts, type DeathOpts, type HomeOpts, type Unlock } from './results';
 export { pauseMenu, settingsPanel, type PauseChoice, type Settings, type SettingsOpts } from './menus';
 export { hullSvg, type HullTone } from './hulls';
 export { STAMPS, stampHtml } from './stamps';
