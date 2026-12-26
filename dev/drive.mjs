@@ -3,18 +3,29 @@
 import { createRequire } from 'node:module';
 const { chromium } = createRequire('/opt/')('playwright');
 
-export async function launch({ base = 'http://127.0.0.1:5173/', out = '.', size = [1440, 900], save = null, meta = null, query = '', speed = 1 } = {}) {
+/** The version in a saved run (src/game/save.ts). */
+const SAVE_VERSION = 2;
+
+/**
+ * `save` and `daily` seed the two run slots with a Run, or with { run, fight } to land in the middle of a battle. `meta` seeds
+ * the progress. `init` runs in the page before the game does: the place to break localStorage. `touch` makes it a touch screen.
+ */
+export async function launch({ base = 'http://127.0.0.1:5173/', out = '.', size = [1440, 900], save = null, daily = null, meta = null, query = '', speed = 1,
+  touch = false, reducedMotion = false, init = null } = {}) {
   const browser = await chromium.launch();
-  const page = await browser.newPage({ viewport: { width: size[0], height: size[1] } });
+  const page = await browser.newPage({ viewport: { width: size[0], height: size[1] }, hasTouch: touch, reducedMotion: reducedMotion ? 'reduce' : 'no-preference' });
   const errors = [];
   page.on('console', (m) => { if (m.type() === 'error') { errors.push(m.text()); console.log('[error]', m.text().slice(0, 400)); } });
   page.on('pageerror', (e) => { errors.push(e.message); console.log('[pageerror]', e.message, (e.stack ?? '').split('\n').slice(1, 4).join(' | ')); });
-  await page.addInitScript(([s, m]) => {
+  const slot = (s) => s && { v: SAVE_VERSION, run: s.run ?? s, fight: s.fight ?? null };
+  await page.addInitScript(([run, day, m]) => {
     if (sessionStorage.getItem('seeded')) return;
     sessionStorage.setItem('seeded', '1');
-    if (s) localStorage.setItem('arrival/run/v1', JSON.stringify(s));
+    if (run) localStorage.setItem('arrival/run/v1', JSON.stringify(run));
+    if (day) localStorage.setItem('arrival/daily/v1', JSON.stringify(day));
     if (m) localStorage.setItem('arrival/meta/v1', JSON.stringify(m));
-  }, [save, meta]);
+  }, [slot(save), slot(daily), meta]);
+  if (init) await page.addInitScript(init);
   // The battle clock follows performance.now, so a faster clock is a faster battle (three times is the most it can use).
   if (speed !== 1) await page.addInitScript((k) => {
     const now = performance.now.bind(performance), raf = window.requestAnimationFrame.bind(window);
@@ -64,7 +75,7 @@ export async function launch({ base = 'http://127.0.0.1:5173/', out = '.', size 
         const bots = await import('/src/sim/bots.ts'), step = await import('/src/sim/step.ts');
         const p = new Function('bots', `return ${src}`)(bots);
         const log = [], b = window.__ap.battle, from = performance.now();
-        const why = () => ({ over: b.state.over, tick: b.state.tick, combos: Object.keys(b.state.combos), log });
+        const why = () => ({ over: b.state.over, tick: b.state.tick, combos: b.state.combos, log });
         while (window.__ap.battle === b && performance.now() - from < 400000) {
           const s = b.state;
           if (s.over) { await new Promise((r) => setTimeout(r, 50)); continue; }
@@ -81,6 +92,33 @@ export async function launch({ base = 'http://127.0.0.1:5173/', out = '.', size 
         }
         return why();
       }, policy);
+    },
+    /** What is saved right now: { run, daily, meta }, parsed. */
+    saved: () => page.evaluate(() => {
+      const get = (k) => { try { return JSON.parse(localStorage.getItem(`arrival/${k}/v1`)); } catch { return null; } };
+      return { run: get('run'), daily: get('daily'), meta: get('meta') };
+    }),
+    /** Wait until a screen is up: title, film, map, outcome, death, home, notice, pause, settings. */
+    screen: (name, ms = 30000) => page.waitForSelector(`.ap-${name}:not(.leaving)`, { timeout: ms }),
+    /** On the map: jump to the first system that is open, or to the one called `name`. */
+    async jump(name = null) {
+      await d.screen('map');
+      await page.waitForTimeout(900);
+      for (let i = 0; i < 4 && !(await page.$('.ap-map.going')) && await page.$('.ap-map'); i++) {
+        await page.evaluate((n) => { [...document.querySelectorAll('.ap-map .node.open')].find((b) => !n || b.getAttribute('aria-label') === n)?.click(); }, name);
+        await page.waitForTimeout(150);
+      }
+      await d.battle();
+    },
+    /** What the hand holds: a card's file, or null. (Arrows and your own ship leave no trace in the page.) */
+    held: () => page.evaluate(() => document.querySelector('.bt-card.on')?.textContent ?? null),
+    /** Press and let go on the spot. */
+    async tap(at) { await page.mouse.move(...at); await page.mouse.down(); await page.waitForTimeout(40); await page.mouse.up(); await page.waitForTimeout(60); },
+    /** Hold a key the way a keyboard does: it repeats. */
+    async hold(key, ms) {
+      await page.keyboard.down(key);
+      for (let t = 0; t < ms; t += 50) { await page.waitForTimeout(50); if (t >= 300) await page.keyboard.down(key); }
+      await page.keyboard.up(key);
     },
     /** The screens now up, by class name. */
     screens: () => page.evaluate(() => [...document.querySelectorAll('.ap-screen')].map((e) => e.className)),

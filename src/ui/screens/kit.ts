@@ -32,6 +32,9 @@ window.addEventListener('keydown', (e) => {
   if (top.key(e)) { e.preventDefault(); e.stopImmediatePropagation(); }
 }, { capture: true });
 
+/** Take every screen down without waiting for an answer: after an error, when nobody is left to give one. */
+export function closeScreens(): void { for (const s of [...stack]) s.destroy(); }
+
 export class Screen {
   readonly root: HTMLElement;
   readonly time = new Timeline();

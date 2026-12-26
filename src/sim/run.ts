@@ -143,6 +143,13 @@ export const PATCH_EFFECT: Record<PatchId, string> = {
   gravity: 'mass.sys is locked',
 };
 
+/** What 2.0 announces when a step of the harder game begins. (Stub until the sim track's own.) */
+export const BETA_NOTES: Record<1 | 2 | 3, { title: string; effect: string }> = {
+  1: { title: 'Now learns from last time.', effect: 'one patch from the start' },
+  2: { title: 'Now with more company.', effect: 'every system one level harder' },
+  3: { title: 'Now even more stable.', effect: 'as hard as it gets' },
+};
+
 /** The rival reads your habits: at 25, 50 and 75% it patches the combo you lean on most. */
 export function nextPatch(run: Run): PatchId | null {
   const due = [25, 50, 75].filter((p) => run.install >= p).length + (run.beta > 0 ? 1 : 0);
