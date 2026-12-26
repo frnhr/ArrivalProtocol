@@ -1,7 +1,7 @@
 import { BEAT, FILES, PROGRAM_BELOW, WEAPONS } from '../../sim/files';
-import { bodyById, bubbleUp, transferBeats } from '../../sim/step';
+import { bodyById, bubbleUp, isWhite, transferBeats } from '../../sim/step';
 import type { Body, FileInst, State } from '../../sim/types';
-import { icon } from '../icons';
+import { icon, SIGNS } from '../icons';
 import { div, setText } from './dom';
 
 /** you.ai has a face, and the face knows how you are doing. */
@@ -10,21 +10,35 @@ const FACE = '<svg viewBox="0 0 24 24" class="bt-face" aria-hidden="true">'
   + '<g class="bt-eyes"><rect x="7" y="7" width="2.8" height="5" rx=".6"/><rect x="14.2" y="7" width="2.8" height="5" rx=".6"/></g>'
   + '<path class="bt-smile" d="M7.5 14.3c1.5 2.2 7.5 2.2 9 0"/><path class="bt-gasp" d="M10 14h4v3h-4z"/></svg>';
 
-const HOT_MARK = '<svg viewBox="0 0 12 12" aria-hidden="true"><path fill="currentColor" d="M6 0c.5 2.5 4 4 4 7.5A4 4 0 0 1 6 12a4 4 0 0 1-4-4.3C2 6 3 5 3.3 3.5 4.5 4 5 5 5 5.5 6 4 6.2 2 6 0z"/></svg>';
+/** What is about to happen to a file, on a small plate at its edge with the beat it happens. The first that applies wins. */
+type Mark = 'burn' | 'take' | 'scoop' | 'fuse' | 'sun';
+const MARK_ICON: Record<Mark, string> = { burn: SIGNS.flame, take: icon('hook'), scoop: SIGNS.scoop, fuse: icon('bomb'), sun: SIGNS.sun };
+/** The shortest bar a lit fuse is drawn with: a planted bomb burns three beats. */
+const FUSE_PIPS = 3;
+
+type Forecast = ReadonlyMap<number, number>;             // file id -> ticks from now
 
 /** What the hand is about to do to the picture; the same for every tile in one frame. */
 export interface Outlook {
   held: number | null;                                   // file id in the hand
   spend: number;                                         // beats that will run if you let go now
   dig: number;                                           // of which: before the held file comes loose
-  burns: ReadonlyMap<number, number> | null;
+  burns: Forecast;
+  takes: Forecast;
+  scoops: Forecast;
   rmTarget: number | null;
   hover: number | null;
+  sun: number;                                           // beats until a flare, while it is close enough to matter; else 0
+  sunlit: ReadonlySet<number>;                           // bodies it would hit
 }
+
+/** You planted it in their ship, and it is burning down. */
+const fuseLit = (b: Body, f: FileInst): boolean => f.kind === 'bomb' && f.t > 0 && isWhite(b);
 
 /** Beats until a file acts, as shown: null when it is not counting. */
 export function countdown(s: State, b: Body, index: number): { left: number; total: number; filling: boolean; stalled: boolean } | null {
   const f = b.files[index]!, def = FILES[f.kind];
+  if (fuseLit(b, f)) return { left: f.t / BEAT, total: Math.max(FUSE_PIPS, Math.ceil(f.t / BEAT)), filling: false, stalled: b.asleep > 0 };
   if (!def.period) return null;
   if (f.kind === 'shield') {
     return { left: (def.period * BEAT - b.bubbleDown) / BEAT, total: def.period, filling: true, stalled: b.asleep > 0 };
@@ -46,7 +60,10 @@ export class Tile {
   private readonly dots: HTMLDivElement;
   private readonly pips: HTMLDivElement;
   private readonly mark: HTMLDivElement;
+  private readonly markIcon: HTMLSpanElement;
   private readonly markText: HTMLSpanElement;
+  private shownMark: Mark | null = null;
+  private place = '';
   private dotCount = -1;
 
   constructor(f: FileInst) {
@@ -61,17 +78,19 @@ export class Tile {
     this.dots = div('bt-dots', this.el);
     this.pips = div('bt-pips', this.el);
     this.mark = div('bt-mark', this.el);
-    this.mark.innerHTML = HOT_MARK;
+    this.markIcon = document.createElement('span');
     this.markText = document.createElement('span');
-    this.mark.append(this.markText);
+    this.mark.append(this.markIcon, this.markText);
+    if (f.fresh) div('bt-new', this.el, 'NEW');
   }
 
   /** Move to a row; CSS slides it there. */
   setRow(row: number, height: number): void {
-    if (row === this.row) return;
+    const place = `${row * height}px`;
+    if (row === this.row && place === this.place) return;
     this.row = row;
-    this.el.style.transform = `translateY(${row * height}px)`;
-    this.el.style.setProperty('--y', `${row * height}px`);   // arrival animations start from the row, too
+    this.place = place;
+    this.el.style.setProperty('--y', place);             // the stylesheet moves it there; arrivals start from the row, too
     this.el.style.zIndex = String(40 - row);             // a program's tab overlaps the file it works on
   }
 
@@ -107,13 +126,34 @@ export class Tile {
     on.toggle('held', look.held === f.id);
     on.toggle('hover', look.hover === f.id);
     on.toggle('doomed', look.rmTarget === f.id);
-    const burnsAt = look.burns?.get(f.id);
+    const burnsAt = look.burns.get(f.id), takenAt = look.takes.get(f.id), scoopedAt = look.scoops.get(f.id);
+    const fuse = fuseLit(b, f);
+    on.toggle('lit', fuse);
     on.toggle('burns', burnsAt !== undefined);
-    if (burnsAt !== undefined) setText(this.markText, String(Math.ceil(burnsAt / BEAT)));
+    // Losing a file of yours is a danger; a hook taking one from the update is only news.
+    on.toggle('taken', burnsAt === undefined && takenAt !== undefined);
+    on.toggle('robbed', burnsAt === undefined && takenAt !== undefined && !isWhite(b));
+    on.toggle('scooped', burnsAt === undefined && scoopedAt !== undefined);
+    if (burnsAt !== undefined) this.setMark('burn', burnsAt / BEAT);
+    else if (takenAt !== undefined) this.setMark('take', takenAt / BEAT);
+    else if (scoopedAt !== undefined) this.setMark('scoop', scoopedAt / BEAT);
+    else if (fuse) this.setMark('fuse', f.t / BEAT);
+    else if (index === 0 && look.sun > 0 && look.sunlit.has(b.id)) this.setMark('sun', look.sun);
+    else this.setMark(null, 0);
     const act = s.act;
     const order = act !== null && act.dig > 0 ? act.action : null;
     const digging = order !== null && ('exe' in order ? order.exe === f.id : 'file' in order && order.file === f.id);
     on.toggle('digging', digging);
-    if (this.kind === 'you') on.toggle('scared', index === 0 || burnsAt !== undefined);
+    if (this.kind === 'you') on.toggle('scared', index === 0 || burnsAt !== undefined || takenAt !== undefined);
+  }
+
+  private setMark(mark: Mark | null, beats: number): void {
+    if (mark !== this.shownMark) {
+      this.shownMark = mark;
+      this.el.classList.toggle('marked', mark !== null);
+      this.mark.dataset['mark'] = mark ?? '';
+      this.markIcon.innerHTML = mark ? MARK_ICON[mark] : '';
+    }
+    if (mark) setText(this.markText, String(Math.max(1, Math.ceil(beats))));
   }
 }

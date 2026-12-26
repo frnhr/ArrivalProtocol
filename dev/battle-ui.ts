@@ -9,7 +9,7 @@ import type { Action, Body, ComboId, Event, FileKind, State } from '../src/sim/t
 import { createBattleUi } from '../src/ui/battle';
 
 // Dev page of the battle UI, over a flat stand-in for the 3D stage.
-//   ?scene=opener|fight|boss|swarm|entry|flare|hold|...   a still that window.__advance(seconds) moves on
+//   ?scene=opener|fight|crowd|boss|carrier|swarm|entry|flare|thief|traced|fused|all   a still that window.__advance(seconds) moves on
 //   ?scene=auto     the greedy bot plays a level-6 fight in real time
 //   ?scene=play     the real game loop with your pointer
 //   &stage=real     over the real 3D stage
@@ -103,10 +103,13 @@ function flatStage(host: HTMLElement): Stage {
   };
 }
 
+/** The real stage is drawn once per picture, not once per step. */
+let paint: (on: boolean) => void = () => { /* the flat stage is quick */ };
 async function realStage(): Promise<Stage> {
-  const [{ buildStage }, { createHulls }, { createFx }] = await Promise.all([import('../src/render/stage'), import('../src/render/hulls'), import('../src/render/fx')]);
-  const real = buildStage(app, createHulls, createFx, () => { /* default light is good enough here */ });
+  const { createStage } = await import('../src/render/stage');
+  const real = createStage(app);
   real.auto = false;                                     // only __advance moves it: software WebGL is slow
+  paint = (on) => { real.paint = on; };
   return real;
 }
 interface Photo { url: string; spots: [number, ScreenSpot | null, ScreenSpot | null][] }
@@ -121,7 +124,8 @@ function photoStage(photo: Photo): Stage {
 const photo = (window as { __photo?: Photo }).__photo;
 const stage = photo ? photoStage(photo) : params.get('stage') === 'real' ? await realStage() : flatStage(app);
 const ui = createBattleUi(app, stage);
-ui.setInstall(34);
+ui.setInstall(Number(params.get('install') ?? 34));
+ui.setPeople(Number(params.get('people') ?? 0));
 
 // ------------------------------------------------------------ states
 
@@ -129,7 +133,42 @@ const TUG: Ship = { hull: 'tug', name: 'TUG', files: ['plate', 'gun', 'plate', '
 const RICH: Ship = { hull: 'barge', name: 'BARGE', files: ['plate', 'shield', 'clock', 'gun', 'you'], crew: 140 };
 const MATES: Ship[] = [{ hull: 'liner', name: 'LINER', files: ['plate', 'plate', 'engine'], crew: 420 }, { hull: 'lancer', name: 'LANCER', files: ['gun', 'engine'], crew: 90 }];
 
+/** A fleet late in a run, as the review's crowded fights had it. */
+const LATE: Ship[] = [
+  { hull: 'tug', name: 'TUG', files: ['plate', 'shield', 'gun', 'engine', 'you'], crew: 0 },
+  { hull: 'lancer', name: 'LANCER', files: ['gun', 'plate', 'plate'], crew: 120 }, { hull: 'liner', name: 'LINER', files: ['plate', 'plate', 'gun', 'plate', 'plate'], crew: 420 },
+];
+
 const OPENINGS: Record<string, () => State> = {
+  crowd: () => encounter({ kind: 'fight', level: 8, seed: Number(params.get('seed') ?? 12345) }, LATE, []),
+  carrier: () => encounter({ kind: 'boss', boss: 'carrier', level: 9, seed: 3 }, LATE, []),
+  /** A hook one beat from your top file, and a flare behind it. */
+  thief: () => {
+    const s = newState({
+      you: { hull: 'tug', files: ['plate', 'gun', 'engine', 'you'], x: -9, z: 1 },
+      others: [
+        { hull: 'needle', name: 'MAGPIE', files: ['hook', 'plate', 'update'], x: 4, z: -5, crew: 60 },
+        { hull: 'lancer', name: 'TWIN', files: ['gun', 'plate', 'gun', 'update'], x: 9, z: 4, crew: 120 },
+        { hull: 'moon', files: ['plate', 'plate', 'mass'], x: 0, z: 6 },
+        { hull: 'tug', name: 'WRECK', files: ['plate', 'sleep'], x: -8, z: -6.5 },
+      ],
+      gate: 20, flare: { period: 80, next: 26, dx: 0.4, dz: -0.9 },
+      waves: [{ at: 30, bodies: [{ hull: 'lancer', name: 'TWIN', files: ['gun', 'plate', 'gun', 'update'], x: 13, z: 6, crew: 120 }] },
+        { at: 120, bodies: [1, 2, 3, 4].map((i) => ({ hull: 'drone' as const, files: ['engine' as const], x: i, z: 8 })) }],
+    });
+    s.bodies[1]!.files[0]!.t = 8;
+    s.bodies[0]!.files[1]!.fresh = true;
+    return s;
+  },
+  /** One more touch and the trace lands. */
+  traced: () => { const s = OPENINGS['crowd']!(); s.trace = 70; s.traceFrom = s.bodies.find(isWhite)!.id; return s; },
+  /** The bomb is in their ship. */
+  fused: () => {
+    const s = opener([TUG]), lancer = s.bodies.find((b) => b.name === 'LANCER')!, missile = s.bodies.find((b) => b.hull === 'missile')!;
+    const bomb = missile.files.shift()!;
+    lancer.files.unshift({ ...bomb, t: 23 });
+    return s;
+  },
   opener: () => opener([TUG]),
   fight: () => encounter({ kind: 'fight', level: 6, seed: 11 }, [RICH, MATES[0]!], []),
   boss: () => encounter({ kind: 'boss', boss: 'server', level: 9, seed: 3 }, [RICH, ...MATES], []),
@@ -149,7 +188,7 @@ const ALL: () => State = () => newState({
 });
 
 let state = scene === 'all' ? ALL() : (OPENINGS[scene] ?? OPENINGS['opener']!)();
-let hand: Hand = { kind: 'none' };
+let hand: Hand = { kind: 'none' }, peek = false;
 let pointer = { x: 700, y: 820 };
 let aimAt: ((s: State) => Action | null) | null = null;   // what the held thing is over
 let acc = 0, flow = 0, time = 0;
@@ -169,7 +208,7 @@ function frame(dt: number): void {
   }
   flow += ((state.act ? 1 : 0) - flow) * Math.min(1, dt * 8);
   const over = hand.kind === 'none' ? ui.hit(pointer.x, pointer.y) : null;
-  const a = !state.act && aimAt ? aimAt(state) : null;
+  const a: Action | null = state.act ? null : aimAt ? aimAt(state) : peek ? { type: 'wait', beats: 1 } : null;
   const f: Frame = {
     state, alpha: state.act ? acc / TICK : 0, dt, flow, time, hand, pointer, plane: stage.toPlane(pointer.x, pointer.y),
     hoverBody: over && over.kind !== 'chrome' ? over.body : stage.pick(pointer.x, pointer.y).body,
@@ -179,6 +218,10 @@ function frame(dt: number): void {
   stage.frame(f);
   ui.frame(f);
 }
+
+ui.onPeek = (on) => { peek = on; };
+ui.onCommand = (a) => act(a);
+ui.onJump = () => { if (state.tick < state.gateAt) ui.refuse('gate dark', pointer.x, pointer.y); };
 
 const body = (name: string): Body => state.bodies.find((b) => b.name === name && b.id !== state.youBody) ?? state.bodies.find((b) => b.name === name)!;
 const file = (b: Body, kind: FileKind): number => b.files.find((f) => f.kind === kind)!.id;
@@ -192,7 +235,7 @@ function act(a: Action): void {
 
 Object.assign(window, {
   /** Move the picture on by some seconds, in real frames' worth of steps. */
-  __advance(seconds: number) { for (let t = 0; t < seconds; t += 1 / 60) frame(1 / 60); return state.tick; },
+  __advance(seconds: number) { paint(false); for (let t = 0; t < seconds; t += 1 / 60) frame(1 / 60); paint(true); frame(1 / 60); return state.tick; },
   /** Carry `kind` from one body over a point; `to` names the body it would land in, or null for open space. */
   __hold(from: string, kind: FileKind, to: string | null, index: number, x: number, y: number) {
     const id = file(body(from), kind);
@@ -213,10 +256,15 @@ Object.assign(window, {
   __mv(from: string, kind: FileKind, to: string, index = 0) { act({ type: 'move', file: file(body(from), kind), to: body(to).id, index }); },
   __wait(beats: number) { act({ type: 'wait', beats }); },
   __point(x: number, y: number) { pointer = { x, y }; },
+  /** The middle of a file's tile, or of anything on the page. */
+  __at_tile(name: string, kind: FileKind) { const r = document.querySelector(`[data-file="${file(body(name), kind)}"]`)!.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; },
+  __spot(selector: string) { const r = document.querySelector(selector)!.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; },
+  __queue(a: Action | null) { ui.setQueued(a); },
   __combo(id: ComboId, name: string) { ui.events([{ k: 'combo', id, body: body(name).id }], state); },
   __event(e: Event) { ui.events([e], state); },
+  __tap() { ui.demo('gate'); },
   __demo(from: string, kind: FileKind, to: string | null) { ui.demo({ file: file(body(from), kind), to: to === null ? null : body(to).id }); },
-  __state: () => state, __ui: ui,
+  __state: () => state, __ui: ui, __stage: stage,
 });
 
 const mute: Sound = { unlock() {}, events() {}, frame() {}, scene() {}, ui() {}, setVolume() {} };
@@ -240,6 +288,6 @@ if (scene === 'play') {
     requestAnimationFrame(loop);
   }
   stage.open(state, Number(params.get('region') ?? 0));
-  ui.open(state);
+  ui.open(state, { first: scene === 'opener', place: params.get('place') ?? 'THE LONG COLD/Onyx' });
   frame(1 / 60);
 }

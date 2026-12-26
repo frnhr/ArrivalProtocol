@@ -60,3 +60,20 @@ const GLYPHS: Record<FileKind, string> = {
 export function icon(kind: FileKind): string {
   return `<svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true">${GLYPHS[kind]}</svg>`;
 }
+
+/** Signs that are not files: the marks on tiles, the buttons and the weather. */
+export const SIGNS = {
+  flame: '<svg viewBox="0 0 12 12" aria-hidden="true"><path fill="currentColor" d="M6 0c.5 2.5 4 4 4 7.5A4 4 0 0 1 6 12a4 4 0 0 1-4-4.3C2 6 3 5 3.3 3.5 4.5 4 5 5 5 5.5 6 4 6.2 2 6 0z"/></svg>',
+  skull: '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" fill-rule="evenodd" d="M12 1.5c6 0 10 4 10 9.2 0 3.3-1.6 5.5-4 6.8V22h-3v-2.5h-1.5V22h-3v-2.5H9V22H6v-4.5c-2.4-1.3-4-3.5-4-6.8C2 5.5 6 1.5 12 1.5zM7.8 9a2.6 2.6 0 1 0 0 5.2 2.6 2.6 0 0 0 0-5.2zM16.2 9a2.6 2.6 0 1 0 0 5.2 2.6 2.6 0 0 0 0-5.2zM12 13.5l-1.5 3h3z"/></svg>',
+  /** Into your folder: what your ship picks up in passing. */
+  scoop: '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M9.5 2h5v8H20l-8 8-8-8h5.5zM3 19.5h18V23H3z"/></svg>',
+  pause: '<svg viewBox="0 0 24 24"><path fill="currentColor" d="M5 3h5v18H5zM14 3h5v18h-5z"/></svg>',
+  sound: '<svg viewBox="0 0 24 24"><path fill="currentColor" d="M2 8.5h5L13 3v18l-6-5.5H2z"/><path fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" d="M16.5 8.5a5 5 0 0 1 0 7M19 5a10 10 0 0 1 0 14"/></svg>',
+  muted: '<svg viewBox="0 0 24 24"><path fill="currentColor" d="M2 8.5h5L13 3v18l-6-5.5H2z"/><path fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" d="M16.5 9l6 6M22.5 9l-6 6"/></svg>',
+  sun: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="5" fill="currentColor"/><path stroke="currentColor" stroke-width="2.6" stroke-linecap="round" d="M12 1.5v3M12 19.5v3M1.5 12h3M19.5 12h3M4.6 4.6l2.1 2.1M17.3 17.3l2.1 2.1M19.4 4.6l-2.1 2.1M6.7 17.3l-2.1 2.1"/></svg>',
+  /** You stand in the shade: the sun, struck out. */
+  shade: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="5" fill="currentColor"/><path stroke="currentColor" stroke-width="2.6" stroke-linecap="round" d="M12 1.5v3M12 19.5v3M1.5 12h3M19.5 12h3M3 3l18 18"/></svg>',
+  heat: '<svg viewBox="0 0 24 24"><path fill="currentColor" d="M12 1c1 5 7 7 7 13.5A7 7 0 0 1 12 22a7 7 0 0 1-7-7.5C5 11 7 9.5 7.5 6.5 10 8 10.5 9.5 10.5 10.5 12 8 12.5 4.5 12 1z"/></svg>',
+  forward: '<svg viewBox="0 0 24 24"><path fill="currentColor" d="M2 4l9 8-9 8zM12 4l9 8-9 8z"/></svg>',
+  tick: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="11" fill="currentColor"/><path d="M6.8 12.4l3.7 3.7 6.9-7.7" fill="none" stroke="#f4f8ff" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+} as const;

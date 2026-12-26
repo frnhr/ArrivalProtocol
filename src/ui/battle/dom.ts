@@ -32,3 +32,14 @@ export function svg<K extends keyof SVGElementTagNameMap>(name: K, parent?: Elem
 }
 
 export const clamp = (v: number, lo: number, hi: number): number => Math.max(lo, Math.min(hi, v));
+
+/** A button for the mouse. SPACE runs time and ENTER jumps, so it must never take the focus: neither by Tab nor by a click. */
+export function button(className: string, parent: Element): HTMLButtonElement {
+  const b = document.createElement('button');
+  b.type = 'button';
+  b.className = className;
+  b.tabIndex = -1;
+  b.addEventListener('mousedown', (e) => e.preventDefault());
+  parent.append(b);
+  return b;
+}

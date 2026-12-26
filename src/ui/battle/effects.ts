@@ -60,8 +60,8 @@ export class Effects {
     const wrap = div(`bt-skin ${className}`, this.el);
     wrap.dataset['theme'] = theme;
     wrap.style.cssText = `left:${box.x}px;top:${box.y}px;width:${box.w}px;height:${box.h}px;--row:${box.h + 2}px`;
-    tile.style.transform = '';
-    tile.className = tile.className.replace(/\b(hover|held|digging|burns|last|mounted|forged|slammed|stolen)\b/g, '');
+    tile.style.removeProperty('--y');
+    tile.className = tile.className.replace(/\b(hover|held|digging|burns|marked|taken|robbed|scooped|lit|last|acts|mounted|forged|slammed|stolen)\b/g, '');
     wrap.append(tile);
     return wrap;
   }
@@ -119,6 +119,17 @@ export class Effects {
     el.style.left = `${x}px`; el.style.top = `${y}px`;
     this.play(el, [{ transform: 'translate(-50%, 0) scale(.4)', opacity: 0 }, { transform: 'translate(-50%, -14px) scale(1.15)', opacity: 1, offset: 0.14 },
       { transform: 'translate(-50%, -22px) scale(1)', opacity: 1, offset: 0.7 }, { transform: 'translate(-50%, -64px) scale(1)', opacity: 0 }], 1900, 'ease-out');
+  }
+
+  /** People died here: the number, and their windows going out one by one. */
+  lost(x: number, y: number, count: number): void {
+    const el = div('bt-lost', this.el);
+    el.innerHTML = `<span>-${count.toLocaleString('en-US')}</span>`;
+    const lights = div('bt-lost-lights', el), n = clamp(Math.round(count / 30), 2, 14);
+    for (let i = 0; i < n; i++) this.play(div('', lights), [{ opacity: 1 }, { opacity: 1, offset: 0.9 }, { opacity: 0.12 }], 420, 'linear', 200 + (i / n) * 1100, true);
+    el.style.left = `${x}px`; el.style.top = `${y}px`;
+    this.play(el, [{ transform: 'translate(-50%, -14px)', opacity: 0 }, { transform: 'translate(-50%, -14px)', opacity: 1, offset: 0.08 },
+      { transform: 'translate(-50%, -8px)', opacity: 1, offset: 0.75 }, { transform: 'translate(-50%, 10px)', opacity: 0 }], 2600, 'ease-in');
   }
 
   combo(id: ComboId, x: number, y: number, now: number, width: number, height: number): void {

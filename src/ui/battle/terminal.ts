@@ -1,3 +1,4 @@
+import { isWhite } from '../../sim/step';
 import type { Action, State } from '../../sim/types';
 import { commandText, completeCommand, parseCommand } from './commands';
 import { div, kick, setText } from './dom';
@@ -12,6 +13,8 @@ export class Terminal {
   private readonly older: HTMLDivElement;
   private readonly line: HTMLDivElement;
   private readonly text: HTMLSpanElement;
+  private readonly prompt: HTMLElement;
+  private readonly next: HTMLDivElement;
   private readonly entry: HTMLDivElement;
   private readonly input: HTMLInputElement;
   private readonly history: string[] = [];
@@ -21,14 +24,17 @@ export class Terminal {
   private quiet = 0;
   private slept = 0;                                     // beats of waiting already on the current line
   private state: State | null = null;
+  private waiting = false;                               // an order is queued
 
   constructor(parent: Element) {
     this.el = div('bt-term', parent);
     this.older = div('bt-term-old', this.el);
     this.line = div('bt-term-line', this.el);
-    this.line.innerHTML = '<b>$</b> ';
+    this.prompt = document.createElement('b');
+    this.prompt.textContent = '$ ';
     this.text = document.createElement('span');
-    this.line.append(this.text);
+    this.line.append(this.prompt, this.text);
+    this.next = div('bt-term-next', this.el);
     this.entry = div('bt-term-entry', this.el);
     this.entry.innerHTML = '<b>$</b> ';
     this.input = document.createElement('input');
@@ -41,11 +47,26 @@ export class Terminal {
     this.input.addEventListener('blur', () => this.show(false));
   }
 
-  open(s: State): void {
+  /** The first line of every battle: the system is a disk, and this is what is on it. */
+  open(s: State, place: string): void {
     this.state = s;
-    this.want = ''; this.typed = 0; this.slept = 0; this.quiet = IDLE_AFTER;
-    setText(this.older, ''); setText(this.text, '');
+    this.want = ''; this.typed = 0; this.slept = 0; this.quiet = 0;
+    const path = place.toLowerCase().replace(/\s*\/\s*/g, '/').replace(/^\/+/, '').replace(/[\s_]+/g, '-');
+    let hostile = 0;
+    for (const b of s.bodies) if (isWhite(b)) hostile++;
+    setText(this.older, path ? `$ mount /${path}` : '');
+    this.want = `ls: ${s.bodies.length} folders${hostile ? `, ${hostile} hostile` : ''}`;
+    this.prompt.hidden = true;
+    setText(this.text, '');
+    this.setQueued(null);
     this.show(false);
+  }
+
+  /** The order that waits for the running one, or null. */
+  setQueued(a: Action | null): void {
+    this.waiting = a !== null;
+    setText(this.next, a && this.state ? commandText(a, this.state) : '');
+    this.el.classList.toggle('queued', this.waiting);
   }
 
   setState(s: State): void { this.state = s; }
@@ -71,7 +92,8 @@ export class Terminal {
   }
 
   private print(text: string): void {
-    setText(this.older, this.want ? `$ ${this.want}` : '');
+    setText(this.older, this.want ? `${this.prompt.hidden ? '' : '$ '}${this.want}` : '');
+    this.prompt.hidden = false;
     this.want = text;
     this.typed = 0;
     this.quiet = 0;
@@ -82,7 +104,7 @@ export class Terminal {
       this.typed = Math.min(this.want.length, this.typed + dt * LETTERS_PER_SECOND);
       setText(this.text, this.want.slice(0, Math.floor(this.typed)));
     } else this.quiet += dt;
-    this.el.classList.toggle('idle', this.quiet > IDLE_AFTER && !this.typing);
+    this.el.classList.toggle('idle', this.quiet > IDLE_AFTER && !this.typing && !this.waiting);
   }
 
   private onKey(e: KeyboardEvent): void {
