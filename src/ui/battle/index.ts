@@ -4,17 +4,21 @@ import '@fontsource/chakra-petch/latin-700.css';
 import '../tokens.css';
 import './battle.css';
 import type { BattleUi, Frame, Hand, Hint, Stage, UiHit } from '../../game/contracts';
-import { FILES } from '../../sim/files';
-import { bodyById, check, findFile, isWhite } from '../../sim/step';
+import { BEAT, FILES } from '../../sim/files';
+import { bodyById, check, findFile, flareVictims, isWhite } from '../../sim/step';
 import type { Action, Body, Event, FileInst, State } from '../../sim/types';
+import { icon } from '../icons';
 import { Bars } from './bars';
 import { div, kick, setAttr, svg } from './dom';
 import { Effects } from './effects';
-import { Cargo, Demo, HandView } from './hand';
+import { Cargo, Demo, HandView, WHY } from './hand';
 import { follow, layout, type Box, type Circle } from './layout';
+import { forgetNames } from './names';
 import { Terminal } from './terminal';
 import type { Outlook } from './tile';
-import { FolderWindow } from './window';
+import { TipView, type Tip } from './tip';
+import { Voice } from './voice';
+import { FolderWindow, formOf, type Form, type View } from './window';
 
 export { completeCommand, parseCommand } from './commands';
 
@@ -42,12 +46,21 @@ export interface BattleHud extends BattleUi {
   dispose(): void;
 }
 
-const EDGE = 16;
+const EDGE = 16, EDGE_COMPACT = 6;
 /** Seconds between two looks for better window spots while things move. */
 const RELAYOUT = 0.14;
-const NO_BURNS: ReadonlyMap<number, number> = new Map();
+/** Below this there is no room to spell everything out: phones on their side, small windows. */
+const COMPACT = { width: 1000, height: 620 };
+/** What a window costs that hides a thing: your own ship first of all, a rock hardly anything. */
+const WEIGHT = { you: 3, ship: 1, freed: 0.8, rest: 0.3 };
+/** A flare is worth marking on the tiles for this many beats. */
+const SUN_AHEAD = 3;
+/** After a drop the pointer still rests where it let go. Nobody asked about that file: it must move first. */
+const QUIET_PX = 12;
+const NOTHING: ReadonlyMap<number, number> = new Map();
+const NOBODY: ReadonlySet<number> = new Set();
 
-interface Tether { path: SVGPathElement; end: SVGRectElement }
+interface Tether { group: SVGGElement; path: SVGPathElement; end: SVGRectElement; x0: number; y0: number; x2: number; y2: number }
 
 export function createBattleUi(host: HTMLElement, stage: Stage): BattleHud {
   const root = div('bt', host);
@@ -55,10 +68,13 @@ export function createBattleUi(host: HTMLElement, stage: Stage): BattleHud {
   const wires = svg('svg', root, 'bt-wires');
   const windowLayer = div('bt-windows', root);
   const cargo = new Cargo(root);
-  const blurb = div('bt-blurb', root);
-  const bars = new Bars(root);
+  const view: View = { width: 0, height: 0, compact: false, first: false };
+  const next = div('bt-next', root);
+  const bars = new Bars(root, view);
   const terminal = new Terminal(root);
+  const tips = new TipView(root);
   const effects = new Effects(root);
+  const voice = new Voice(root);
   const demo = new Demo(root);
   const handView = new HandView(root);
 
@@ -75,36 +91,56 @@ export function createBattleUi(host: HTMLElement, stage: Stage): BattleHud {
   const wire: Box = { x: 0, y: 0, w: 0, h: 0 };          // your own tether, corner to corner
   const topMiddle: Box = { x: 0, y: 0, w: 0, h: 0 };
   const keepOut = [dock, footer, clockBox, topMiddle];
-  const look: Outlook = { held: null, spend: 0, dig: 0, burns: null, rmTarget: null, hover: null };
+  const look: Outlook = { held: null, spend: 0, dig: 0, burns: NOTHING, takes: NOTHING, scoops: NOTHING, rmTarget: null, hover: null, sun: 0, sunlit: NOBODY };
 
-  let width = 0, height = 0;
   let current: State | null = null;
   let seen: { state: State | null; tick: number; act: unknown; preview: unknown; hand: string; hover: string } =
     { state: null, tick: -1, act: null, preview: null, hand: '', hover: '' };
   let sinceLayout = 0, layoutDue = true, clock = 0;
-  let hoverFile: number | null = null, hoverFor = 0;
+  let hovered: unknown = null, hoverFor = 0;
+  let queued: Action | null = null, queuedIcon: string | null = null;
+  /** A newcomer's first real move: from then on the SPACE key is shown. */
+  let moved = true;
+  const letGo = { x: 0, y: 0, still: false };            // where the hand was last emptied, and that it has not moved since
+  let handWas: Hand['kind'] = 'none';
+  let overWindow: FolderWindow | null = null;            // the window the held file would go into
 
   // ------------------------------------------------------------ keeping windows and bodies in step
 
   function measure(): void {
-    width = host.clientWidth; height = host.clientHeight;
-    setAttr(wires, 'viewBox', `0 0 ${width} ${height}`);
-    Object.assign(bounds, { x: 10, y: 62, w: width - 20, h: height - 62 - 12 });
-    Object.assign(footer, { x: 240, y: height - 62, w: 420, h: 62 });
-    Object.assign(clockBox, { x: width - 260, y: height - 96, w: 260, h: 96 });
-    Object.assign(topMiddle, { x: width / 2 - 230, y: 0, w: 460, h: 74 });
+    const { compact, height } = view;
+    view.width = host.clientWidth; view.height = host.clientHeight;
+    view.compact = view.width < COMPACT.width || view.height < COMPACT.height;
+    root.classList.toggle('compact', view.compact);
+    setAttr(wires, 'viewBox', `0 0 ${view.width} ${view.height}`);
+    // Rows are cut to the height of a small screen, so there every window is made again.
+    if (view.compact !== compact || (compact && view.height !== height)) for (const w of [...windows.values()]) closeWindow(w, null);
+    const { width: W, height: H } = view;
+    if (view.compact) {
+      Object.assign(bounds, { x: 4, y: 46, w: W - 8, h: H - 46 - 6 });
+      Object.assign(footer, { x: 0, y: H, w: 0, h: 0 });
+      Object.assign(clockBox, { x: W - 78, y: H - 76, w: 78, h: 76 });
+      Object.assign(topMiddle, { x: W / 2 - 130, y: 0, w: 260, h: 50 });
+    } else {
+      Object.assign(bounds, { x: 10, y: 62, w: W - 20, h: H - 62 - 12 });
+      Object.assign(footer, { x: 240, y: H - 62, w: 380, h: 62 });
+      Object.assign(clockBox, { x: W - 200, y: H - 96, w: 200, h: 96 });
+      Object.assign(topMiddle, { x: W / 2 - 230, y: 0, w: 460, h: 74 });
+    }
+    bars.resized();
+    // The windows' places follow from the screen, so nothing seen before counts any more.
+    seen.state = null;
     layoutDue = true;
   }
 
-  function openWindow(s: State, b: Body): FolderWindow {
-    const mine = b.id === s.youBody;
-    const w = new FolderWindow(b.id, b, mine, windowLayer);
+  function openWindow(b: Body, form: Form): FolderWindow {
+    const w = new FolderWindow(b.id, form, view, windowLayer);
     windows.set(b.id, w);
-    if (!mine) floating.push(w);
+    if (!w.mine) floating.push(w);
     const g = svg('g', wires, 'bt-tether');
     const path = svg('path', g), end = svg('rect', g);
     end.setAttribute('width', '7'); end.setAttribute('height', '7');
-    tethers.set(b.id, { path, end });
+    tethers.set(b.id, { group: g, path, end, x0: NaN, y0: 0, x2: 0, y2: 0 });
     layoutDue = true;
     return w;
   }
@@ -113,7 +149,7 @@ export function createBattleUi(host: HTMLElement, stage: Stage): BattleHud {
     windows.delete(w.id);
     const at = floating.indexOf(w);
     if (at >= 0) floating.splice(at, 1);
-    tethers.get(w.id)?.path.parentElement?.remove();
+    tethers.get(w.id)?.group.remove();
     tethers.delete(w.id);
     layoutDue = true;
     if (!how) { w.el.remove(); return; }
@@ -122,41 +158,60 @@ export function createBattleUi(host: HTMLElement, stage: Stage): BattleHud {
   }
 
   function readHand(f: Frame): void {
-    const p = f.preview;
+    const p = f.preview?.ok ? f.preview : null, s = f.state;
     look.held = f.hand.kind === 'file' ? f.hand.file : null;
-    look.spend = p?.ok ? p.beats : 0;
-    look.dig = p?.ok ? p.dig : 0;
-    look.burns = p?.ok ? p.burns : NO_BURNS;
-    look.rmTarget = p?.ok && p.action.type === 'rm' ? p.action.file : null;
+    look.spend = p ? p.beats : 0;
+    look.dig = p ? p.dig : 0;
+    look.burns = p ? p.burns : NOTHING;
+    look.takes = p ? p.takes : NOTHING;
+    look.scoops = p ? p.scoops : NOTHING;
+    look.rmTarget = p?.action.type === 'rm' ? p.action.file : null;
     look.hover = f.hoverFile;
+    // Who stands in the light. A preview that reaches the flare knows better: it has moved the ships already.
+    const flareIn = s.flare ? s.flare.next - s.tick : Infinity;
+    look.sun = flareIn <= SUN_AHEAD * BEAT && !(p && p.horizon >= flareIn) ? Math.max(1, Math.ceil(flareIn / BEAT)) : 0;
+    look.sunlit = look.sun > 0 ? new Set(flareVictims(s).map((b) => b.id)) : NOBODY;
   }
 
-  function sync(f: Frame): void {
+  /** The window that is drawn large: the one under the pointer. A hull opens its window too, but not under a hand full of file. */
+  function openFor(f: Frame): number | null {
+    const busy = f.hand.kind !== 'none';
+    return busy ? windowAt(f.pointer.x, f.pointer.y)?.id ?? (view.compact ? null : f.hoverBody) : f.hoverBody;
+  }
+
+  function sync(f: Frame, openId: number | null): void {
     const s = f.state;
     readHand(f);
     for (const w of windows.values()) {
       const b = bodyById(s, w.id);
       if (!b) { closeWindow(w, deaths.get(w.id) ?? null); continue; }
-      // Hopping ships: the new body's window becomes your folder and flies to its corner.
-      if (w.mine !== (b.id === s.youBody)) {
-        const from = { x: w.sx, y: w.sy };
+      // Hopping ships: the new body's window becomes your folder and flies to its corner. A ship without a crew folds up.
+      const form = formOf(s, b, view);
+      if (w.form !== form) {
+        const { sx, sy } = w;
         closeWindow(w, null);
-        const fresh = openWindow(s, b);
-        fresh.sx = from.x; fresh.sy = from.y;
+        const fresh = openWindow(b, form);
+        fresh.sx = sx; fresh.sy = sy;
       }
     }
     for (const b of s.bodies) {
-      const w = windows.get(b.id) ?? openWindow(s, b), before = w.h;
+      const w = windows.get(b.id) ?? openWindow(b, formOf(s, b, view)), before = w.h;
       w.sync(s, b, look, entering, f.preview?.ok ? f.preview.deaths.get(b.id) : undefined);
+      w.setOpen(openId === b.id);
+      w.el.classList.toggle('hovered', openId === b.id);
       if (w.h !== before) layoutDue = true;
     }
     entering.clear();
     deaths.clear();
     const me = windows.get(s.youBody);
     if (me) {
-      me.x = EDGE; me.y = height - EDGE - me.h;
-      dock.x = 0; dock.y = me.y - 20; dock.w = EDGE + me.w + 10; dock.h = height;
+      const edge = view.compact ? EDGE_COMPACT : EDGE;
+      me.x = edge; me.y = view.height - edge - me.h;
+      dock.x = 0; dock.y = me.y - (view.compact ? 4 : 20); dock.w = edge + me.w + 10; dock.h = view.height;
+      const landing = f.preview?.ok ? f.preview.events.find((e) => e.event.k === 'trace') : undefined;
+      me.setGhost(landing ? Math.ceil(landing.at / BEAT) : 0);
     }
+    root.classList.toggle('opened', openId !== null && (windows.get(openId)?.open ?? false));
     showTargets(f);
   }
 
@@ -169,6 +224,7 @@ export function createBattleUi(host: HTMLElement, stage: Stage): BattleHud {
     const over = !a ? null : a.type === 'move' ? a.to : a.type === 'aim' ? a.target : a.type === 'sleep' ? a.body
       : a.type === 'rm' ? findFile(s, a.file)?.body.id ?? null : null;
     root.classList.toggle('aimed', choosing && over !== null && Boolean(preview?.ok));
+    overWindow = choosing && over !== null && preview?.ok ? windows.get(over) ?? null : null;
     for (const w of windows.values()) {
       const b = bodyById(s, w.id)!;
       const legal = choosing && accepts(s, hand, b);
@@ -177,17 +233,19 @@ export function createBattleUi(host: HTMLElement, stage: Stage): BattleHud {
       w.el.classList.toggle('source', choosing && (hand.kind === 'arrow' ? hand.body === w.id : look.held !== null && w.tiles.has(look.held)));
       w.el.classList.toggle('over', choosing && over === w.id && Boolean(preview?.ok));
       w.el.classList.toggle('refuses', choosing && over === w.id && !preview?.ok && preview?.why !== 'same-place');
-      let row = -1;
-      const order = a?.type === 'move' && a.to === w.id && preview?.ok ? a : s.act?.action.type === 'move' && s.act.action.to === w.id ? s.act.action : null;
-      if (order) {
-        // The index is the place after the file has left its old one.
-        const src = b.files.findIndex((q) => q.id === order.file);
-        const at = Math.min(order.index, b.files.length);
-        row = isWhite(b) ? 0 : src >= 0 && at > src ? at + 1 : at;
-      }
+      const order = a?.type === 'move' && a.to === w.id && preview?.ok ? a : s.act?.action.type === 'move' && s.act.action.to === w.id ? s.act.action
+        : queued?.type === 'move' && queued.to === w.id ? queued : null;
+      const row = order ? landingRow(b, order) : -1;
       w.setInsert(row);
-      w.el.classList.toggle('waiting', !choosing && row >= 0);
+      w.el.classList.toggle('waiting', !choosing && row >= 0 && order !== queued);
+      w.el.classList.toggle('next', row >= 0 && order === queued);
     }
+  }
+
+  /** The index of a move is the place after the file has left its old one. */
+  function landingRow(b: Body, a: { file: number; index: number }): number {
+    const src = b.files.findIndex((q) => q.id === a.file), at = Math.min(a.index, b.files.length);
+    return isWhite(b) ? 0 : src >= 0 && at > src ? at + 1 : at;
   }
 
   function accepts(s: State, hand: Hand, b: Body): boolean {
@@ -212,17 +270,20 @@ export function createBattleUi(host: HTMLElement, stage: Stage): BattleHud {
       w.el.hidden = !w.visible && !w.mine;
       if (!spot) continue;
       w.ax = spot.x; w.ay = spot.y; w.ar = spot.r;
-      const c = lastSeen.get(b.id) ?? { x: 0, y: 0, r: 0 };
+      let c = lastSeen.get(b.id);
+      if (!c) { c = { x: 0, y: 0, r: 0, weight: 1 }; lastSeen.set(b.id, c); }
       c.x = spot.x; c.y = spot.y; c.r = spot.r;
-      lastSeen.set(b.id, c);
+      c.weight = b.id === s.youBody ? WEIGHT.you : isWhite(b) ? WEIGHT.ship : b.freed ? WEIGHT.freed : WEIGHT.rest;
       hulls.push(c);
       const head = stage.arrowSpot(b.id);
-      if (head?.visible) heads.push(head);
+      if (head?.visible) heads.push({ x: head.x, y: head.y, r: head.r, weight: b.id === s.youBody ? 4 : 1 });
     }
   }
 
   function moveWindows(dt: number): void {
     sinceLayout += dt;
+    const deep = (view.compact ? 46 : 62) + bars.gate.depth;
+    if (topMiddle.h !== deep + 12) { topMiddle.h = deep + 12; layoutDue = true; }
     if (layoutDue || sinceLayout > RELAYOUT) {
       const me = current && windows.get(current.youBody);
       if (me) { wire.x = me.x + me.w; wire.y = me.y; wire.w = me.ax - wire.x; wire.h = me.ay - wire.y; }
@@ -237,45 +298,44 @@ export function createBattleUi(host: HTMLElement, stage: Stage): BattleHud {
       if (Math.abs(dx) + Math.abs(dy) < 0.6) { w.sx = w.x; w.sy = w.y; } else { w.sx += dx * k; w.sy += dy * k; }
       const place = `translate(${Math.round(w.sx)}px, ${Math.round(w.sy)}px)`;
       if (w.el.style.transform !== place) w.el.style.transform = place;
-      w.el.classList.toggle('left', w.leftward());
+      w.settle();
       drawTether(w);
     }
   }
 
   /** From the top corner of the pocket, a short step out, then straight to the rim of the hull. */
   function drawTether(w: FolderWindow): void {
-    const t = tethers.get(w.id)!, g = t.path.parentElement!;
-    const box = w.rowBox(0);
-    const left = box.x, right = box.x + box.w;
-    const inside = w.ax > w.sx - 8 && w.ax < w.sx + w.w + 8;
-    const x0 = inside ? (left + right) / 2 : w.ax > right ? w.sx + w.w : w.sx;
-    const y0 = inside ? (w.ay > w.sy ? w.sy + w.h : w.sy) : w.sy + (w.mini ? w.h / 2 : w.mine ? 26 : 21);
+    const t = tethers.get(w.id)!, { left, top, wide, tall } = w;
+    const inside = w.ax > left - 8 && w.ax < left + wide + 8;
+    const x0 = inside ? left + wide / 2 : w.ax > left + wide ? left + wide : left;
+    const y0 = inside ? (w.ay > top ? top + tall : top) : top + (w.folded ? tall / 2 : w.mine && !view.compact ? 26 : 21);
     const x1 = inside ? x0 : x0 + (w.ax > x0 ? 12 : -12);
     const y1 = inside ? y0 + (w.ay > y0 ? 8 : -8) : y0;
     const dx = w.ax - x1, dy = w.ay - y1, d = Math.hypot(dx, dy) || 1;
     const reach = Math.max(0, d - w.ar * 0.82);
     const x2 = x1 + (dx / d) * reach, y2 = y1 + (dy / d) * reach;
-    setAttr(t.path, 'd', `M${x0.toFixed(0)} ${y0.toFixed(0)}L${x1.toFixed(0)} ${y1.toFixed(0)}L${x2.toFixed(1)} ${y2.toFixed(1)}`);
-    setAttr(t.end, 'x', (x2 - 3.5).toFixed(1));
-    setAttr(t.end, 'y', (y2 - 3.5).toFixed(1));
-    setAttr(g, 'data-theme', w.theme ?? 'plain');
-    setAttr(g, 'visibility', w.visible ? 'visible' : 'hidden');
+    if (t.group.dataset['theme'] !== w.theme) t.group.dataset['theme'] = w.theme ?? 'plain';
+    setAttr(t.group, 'visibility', w.visible ? 'visible' : 'hidden');
+    if (Math.abs(x0 - t.x0) + Math.abs(y0 - t.y0) + Math.abs(x2 - t.x2) + Math.abs(y2 - t.y2) < 0.4) return;   // not NaN: drawn before
+    t.x0 = x0; t.y0 = y0; t.x2 = x2; t.y2 = y2;
+    t.path.setAttribute('d', `M${x0.toFixed(0)} ${y0.toFixed(0)}L${x1.toFixed(0)} ${y1.toFixed(0)}L${x2.toFixed(1)} ${y2.toFixed(1)}`);
+    t.end.setAttribute('x', (x2 - 3.5).toFixed(1));
+    t.end.setAttribute('y', (y2 - 3.5).toFixed(1));
   }
 
   const target: Box = { x: 0, y: 0, w: 0, h: 0 };
-  /** Where the file in the beam is heading, on screen. */
-  function destination(s: State): Box {
-    const a = s.act?.action;
+  /** Where an order takes its file, on screen. */
+  function destination(s: State, a: Action | null): Box {
     if (a?.type === 'move') {
       const w = windows.get(a.to), b = bodyById(s, a.to);
       if (w && b) return w.rowBox(isWhite(b) ? 0 : Math.min(a.index, b.files.length));
     } else if (a?.type === 'rm') {
       const v = findFile(s, a.file), w = v && windows.get(v.body.id);
       if (v && w) return w.rowBox(v.index);
-    } else if (a?.type === 'sleep') {
-      const c = lastSeen.get(a.body);
+    } else if (a?.type === 'sleep' || a?.type === 'aim') {
+      const c = lastSeen.get(a.type === 'aim' ? a.target : a.body);
       if (c) { target.x = c.x - 60; target.y = c.y - 14; }
-    } else if (a?.type === 'drop') {
+    } else if (a?.type === 'drop' || a?.type === 'fly') {
       const p = stage.toScreen(a.x, a.z);
       target.x = p.x - 14; target.y = p.y - 14;
     }
@@ -284,12 +344,23 @@ export function createBattleUi(host: HTMLElement, stage: Stage): BattleHud {
 
   // ------------------------------------------------------------ events
 
-  const skinOf = (w: FolderWindow): string => (w.mine ? 'mine' : w.mini && !w.expanded ? 'mini' : '');
+  const skinOf = (w: FolderWindow): string => (w.mine ? 'mine' : w.folded && !w.open ? w.form : '');
 
   function burnTile(body: number, file: number, how: 'burn' | 'eat'): void {
     const w = windows.get(body), t = w?.detach(file);
     if (!w || !t) return;
     effects[how](t.el, t.box, w.theme ?? 'plain', skinOf(w));
+  }
+
+  /** Bodies that die in the list of events being played: nobody is saved from a ship that is gone in the same breath. */
+  const doomed = new Set<number>();
+
+  function onEvents(list: Event[], s: State): void {
+    let lost = 0;
+    for (const e of list) if (e.k === 'lost') { lost += e.crew; doomed.add(e.body); }
+    for (const e of list) onEvent(e, s);
+    doomed.clear();
+    if (lost > 0) voice.lost(lost);
   }
 
   function onEvent(e: Event, s: State): void {
@@ -316,7 +387,7 @@ export function createBattleUi(host: HTMLElement, stage: Stage): BattleHud {
       case 'freed': {
         windows.get(e.body)?.kick('wiped');
         const c = lastSeen.get(e.body);
-        if (c && e.crew > 0) effects.people(c.x, c.y + c.r + 34, e.crew);   // below: a combo's name goes above
+        if (c && e.crew > 0 && !doomed.has(e.body)) effects.people(c.x, c.y + c.r + 34, e.crew);   // below: a combo's name goes above
         break;
       }
       case 'infected': windows.get(e.body)?.kick('infected'); break;
@@ -324,13 +395,21 @@ export function createBattleUi(host: HTMLElement, stage: Stage): BattleHud {
         const me = bodyById(s, e.body);
         if (me?.files[0]) entering.set(me.files[0].id, 'slammed');
         windows.get(e.body)?.kick('quake');
+        voice.say('trace');
+        break;
+      }
+      case 'lost': {
+        const p = stage.toScreen(e.x, e.z);
+        effects.lost(p.x, p.y, e.crew);
+        bars.people.mourn();
         break;
       }
       case 'shatter': deaths.set(e.body, 'shatter'); break;
       case 'fall': deaths.set(e.body, 'fall'); break;
       case 'combo': {
         const c = lastSeen.get(e.body);
-        effects.combo(e.id, c ? c.x : width / 2, c ? c.y - c.r - 34 : height / 2, clock, width, height);
+        effects.combo(e.id, c ? c.x : view.width / 2, c ? c.y - c.r - 34 : view.height / 2, clock, view.width, view.height);
+        voice.say(e.id);
         break;
       }
       default: break;                                    // the rest is the stage's to show
@@ -339,36 +418,69 @@ export function createBattleUi(host: HTMLElement, stage: Stage): BattleHud {
 
   // ------------------------------------------------------------ hints
 
-  function showBlurb(f: Frame): void {
-    if (f.hoverFile !== hoverFile) { hoverFile = f.hoverFile; hoverFor = 0; } else hoverFor += f.dt;
-    const at = hoverFile !== null && f.hand.kind === 'none' && !f.state.act && hoverFor > 0.22 ? findFile(f.state, hoverFile) : null;
-    const w = at && windows.get(at.body.id);
-    blurb.classList.toggle('on', Boolean(w));
-    if (!at || !w) return;
-    const text = `<b>${FILES[at.file.kind].name}</b>${FILES[at.file.kind].blurb}`;
-    if (blurb.dataset['kind'] !== at.file.kind) { blurb.dataset['kind'] = at.file.kind; blurb.innerHTML = text; }
-    const box = w.rowBox(at.index);
-    // On the side away from the hull, so the line never hides what it talks about.
-    const right = box.x + box.w + 12;
-    const toRight = !w.leftward() || w.mine ? right + 230 < width : box.x < 250;
-    blurb.style.transform = `translate(${Math.round(toRight ? right : box.x - 12 - blurbWidth)}px, ${Math.round(Math.min(height - 90, box.y - 4))}px)`;
+  /** What a file is, where it is: the same update is a pilot, a parasite or scrap. */
+  function fileTip(s: State, file: FileInst, body: Body): Tip {
+    const def = FILES[file.kind];
+    let text = def.blurb;
+    if (file.kind === 'update') {
+      if (body.hull === 'loose') text = `Harmless out here. Falls in ${Math.ceil((body.ttl ?? 0) / BEAT)} beats.`;
+      else if (body.id === s.youBody) text = 'Eats the file under it. Throw it out.';
+    } else if (file.kind === 'bomb' && file.t > 0 && isWhite(body)) text = `In their ship. Blows in ${Math.ceil(file.t / BEAT)}. Two hits near.`;
+    return file.kind === 'undo' && body.id === s.youBody ? { title: def.name, text, key: 'U' } : { title: def.name, text };
   }
-  const blurbWidth = 218;                                // same as in the stylesheet
+
+  function showTip(f: Frame): void {
+    if (f.hand.kind === 'none' && handWas !== 'none') { letGo.x = f.pointer.x; letGo.y = f.pointer.y; letGo.still = true; }
+    else if (letGo.still && Math.hypot(f.pointer.x - letGo.x, f.pointer.y - letGo.y) > QUIET_PX) letGo.still = false;
+    handWas = f.hand.kind;
+    const under = bars.over(f.pointer.x, f.pointer.y), zone = under && (under.press || f.hoverFile === null) ? under : null, on: unknown = zone ?? f.hoverFile;
+    if (on !== hovered) { hovered = on; hoverFor = 0; } else hoverFor += f.dt;
+    if (on === null || f.hand.kind !== 'none' || f.state.act || hoverFor < 0.22) { tips.hide(); return; }
+    if (zone) {
+      const tip = zone.tip();
+      if (tip) tips.near(tip, zone.box, view.width, view.height); else tips.hide();
+      return;
+    }
+    const at = letGo.still ? null : findFile(f.state, f.hoverFile!), w = at && windows.get(at.body.id);
+    if (!at || !w) { tips.hide(); return; }
+    plate.x = w.left; plate.y = w.top; plate.w = w.wide; plate.h = w.tall;
+    tips.beside(fileTip(f.state, at.file, at.body), w.rowBox(at.index), plate, lastSeen.get(at.body.id)!, w.leftward() && !w.mine, view.width, view.height);
+  }
+  const plate: Box = { x: 0, y: 0, w: 0, h: 0 };
 
   function runDemo(f: Frame): void {
-    const d = demo.target;
-    if (!d) return;
-    const at = findFile(f.state, d.file), w = at && windows.get(at.body.id);
-    if (!at || !w || f.state.act || f.hand.kind !== 'none') { demo.stop(); return; }
-    const to = d.body === null ? null : windows.get(d.body), b = d.body === null ? null : bodyById(f.state, d.body);
-    if (to && b) demo.frame(f.dt, w.rowBox(at.index), to.rowBox(isWhite(b) ? 0 : b.files.length));
+    const { hint } = demo;
+    if (!hint) return;
+    if (f.state.act || f.hand.kind !== 'none') { demo.stop(); return; }
+    if (hint === 'gate') { demo.tap(f.dt, bars.gate.zones[0]!.box); return; }
+    const at = findFile(f.state, hint.file), w = at && windows.get(at.body.id);
+    if (!at || !w) { demo.stop(); return; }
+    const to = hint.to === null ? null : windows.get(hint.to), b = hint.to === null ? null : bodyById(f.state, hint.to);
+    if (to && b) demo.drag(f.dt, w.rowBox(at.index), to.rowBox(isWhite(b) ? 0 : b.files.length));
     else {
-      target.x = w.ax + (w.ax < width / 2 ? 150 : -190); target.y = w.ay - 120;
-      demo.frame(f.dt, w.rowBox(at.index), target);
+      target.x = w.ax + (w.ax < view.width / 2 ? 150 : -190); target.y = Math.max(70, w.ay - 120);
+      demo.drag(f.dt, w.rowBox(at.index), target);
     }
   }
 
-  function fileById(s: State, id: number): FileInst | null { return findFile(s, id)?.file ?? null; }
+  /** The order that waits: a dashed plate where it will go. A waiting jump makes the gate's button breathe instead. */
+  function showQueued(s: State): void {
+    const a = queued && queued.type !== 'jump' && queued.type !== 'wait' ? queued : null;
+    next.classList.toggle('on', a !== null);
+    if (!a) return;
+    const id = 'file' in a ? ('exe' in a ? a.exe : a.file) : a.type === 'sleep' ? a.exe : null;
+    const sign = id === null ? '' : findFile(s, id)?.file.kind ?? (s.act?.lifted?.id === id ? s.act.lifted.kind : '');
+    if (sign !== queuedIcon) { queuedIcon = sign; next.innerHTML = `NEXT${sign ? icon(sign) : ''}`; }
+    const to = destination(s, a);
+    next.style.transform = `translate(${Math.round(to.x + (a.type === 'move' || a.type === 'rm' ? 8 : -20))}px, ${Math.round(to.y - 13)}px)`;
+  }
+
+  /** The window at a point: the one drawn on top answers first, and that is the open one. */
+  function windowAt(x: number, y: number): FolderWindow | null {
+    let best: FolderWindow | null = null;
+    for (const w of windows.values()) if ((!best || w.open) && w.at(x, y)) best = w;
+    return best;
+  }
 
   function onKey(e: KeyboardEvent): void {
     if (root.hidden || e.key !== '`') return;
@@ -377,17 +489,33 @@ export function createBattleUi(host: HTMLElement, stage: Stage): BattleHud {
   }
   addEventListener('keydown', onKey);
   addEventListener('resize', measure);
-  bars.jump.addEventListener('click', () => ui.onJump?.());
+  bars.gate.button.addEventListener('click', () => {
+    const dark = current !== null && current.tick < current.gateAt;
+    if (dark) bars.gate.refuse();
+    // While time runs an order would wait its turn, and so would the answer.
+    if (dark && current?.act) ui.refuse(WHY['gate-dark'], view.width / 2, 100);
+    else ui.onJump?.();                                  // dark, too: the refusal comes back with its word and its sound
+  });
   bars.pause.addEventListener('click', () => ui.onPause?.());
   bars.mute.addEventListener('click', () => ui.onMute?.());
   terminal.onCommand = (a) => ui.onCommand?.(a);
+  bars.clock.onPeek = (on) => ui.onPeek?.(on);
+  bars.clock.onRun = () => ui.onCommand?.({ type: 'wait', beats: 1 });
+  bars.clock.onWarn = () => { effects.word('this kills you', view.width - 100, view.height - 110); };
+  voice.onNote = () => ui.onNote?.();
 
   const ui: BattleHud = {
     element: root,
     onJump: null, onPause: null, onMute: null, onCommand: null, onPeek: null, onNote: null,
 
-    open(s) {
+    open(s, opts = {}) {
       root.hidden = false;
+      view.first = opts.first ?? false;
+      moved = !view.first;
+      bars.clock.hideKey(!moved);
+      forgetNames();
+      voice.hush();
+      ui.setQueued(null);
       for (const w of [...windows.values()]) closeWindow(w, null);
       windowLayer.replaceChildren();
       lastSeen.clear(); entering.clear(); deaths.clear();
@@ -397,11 +525,11 @@ export function createBattleUi(host: HTMLElement, stage: Stage): BattleHud {
       clock = 0;
       measure();
       bars.open(s);
-      terminal.open(s);
+      terminal.open(s, opts.place ?? '');
       kick(root, 'opening');
     },
 
-    events(list, s) { for (const e of list) onEvent(e, s); },
+    events(list, s) { onEvents(list, s); },
 
     frame(f) {
       if (root.hidden) return;
@@ -411,51 +539,57 @@ export function createBattleUi(host: HTMLElement, stage: Stage): BattleHud {
       terminal.setState(s);
       // Most frames nothing but positions changed: then the windows' contents are left alone.
       const hand = f.hand.kind === 'file' ? `f${f.hand.file}` : f.hand.kind === 'arrow' ? `a${f.hand.body}` : f.hand.kind;
-      const hover = `${f.hoverBody}/${f.hoverFile}`;
+      const openId = openFor(f), hover = `${openId}/${f.hoverFile}`;
       if (seen.state !== s || seen.tick !== s.tick || seen.act !== s.act || seen.preview !== f.preview || seen.hand !== hand || seen.hover !== hover) {
         seen = { state: s, tick: s.tick, act: s.act, preview: f.preview, hand, hover };
-        for (const w of windows.values()) {
-          w.expanded = w.mini && f.hoverBody === w.id;
-          w.el.classList.toggle('wide', w.expanded);
-          w.el.classList.toggle('hovered', f.hoverBody === w.id);
-        }
-        sync(f);
+        sync(f, openId);
       }
       root.classList.toggle('running', s.act !== null);
       locate(s);
       moveWindows(f.dt);
-      if (cargo.active) cargo.frame(f, destination(s));
-      handView.frame(f, look, width, height);
-      bars.frame(f, dock.y + 20);
-      showBlurb(f);
+      if (cargo.active) cargo.frame(f, destination(s, s.act?.action ?? null));
+      showQueued(s);
+      handView.frame(f, look, overWindow, view);
+      if (bars.frame(f, windows.get(s.youBody)?.y ?? view.height, view.first)) voice.say('wave');
+      voice.frame(f.dt);
+      showTip(f);
       runDemo(f);
       terminal.frame(f.dt);
     },
 
     hit(x, y): UiHit | null {
       if (root.hidden || !current) return null;
-      for (const b of bars.controls()) {
-        const r = b.getBoundingClientRect();
-        if (x >= r.left && x <= r.right && y >= r.top && y <= r.bottom) return { kind: 'chrome' };
-      }
-      // The window drawn on top answers first: the one that is open under the pointer.
-      let best: FolderWindow | null = null;
-      for (const w of windows.values()) if ((!best || w.expanded) && w.at(x, y)) best = w;
-      if (!best) return null;
-      const at = best.at(x, y)!, file = bodyById(current, best.id)?.files[at.row];
+      const zone = bars.over(x, y), w = windowAt(x, y), at = w?.at(x, y);
+      if (zone && (zone.press || !w?.open)) return { kind: 'chrome' };
+      if (!w || !at) return null;
+      const file = bodyById(current, w.id)?.files[at.row];
       return at.tile && file
-        ? { kind: 'tile', body: best.id, file: file.id, index: at.row, half: at.half }
-        : { kind: 'folder', body: best.id, index: at.row };
+        ? { kind: 'tile', body: w.id, file: file.id, index: at.row, half: at.half }
+        : { kind: 'folder', body: w.id, index: at.row };
     },
 
-    echo(a, s) { demo.stop(); return terminal.echo(a, s); },
-    refuse(text, x, y) { effects.word(text, x, y); },
+    echo(a, s) {
+      demo.stop();
+      if (!moved && a.type !== 'wait') { moved = true; bars.clock.hideKey(false); }
+      return terminal.echo(a, s);
+    },
+    refuse(text, x, y) {
+      // "When?" is the only question a dark gate leaves open.
+      const dark = text === WHY['gate-dark'] && current;
+      effects.word(dark ? `opens in ${bars.gate.opensIn}` : text, Math.max(70, Math.min(view.width - 70, x)), Math.max(50, y));
+    },
     setInstall(pct) { bars.setInstall(pct); },
     setMuted(on) { bars.setMuted(on); },
     setReducedMotion(on) { effects.reduced = on; root.classList.toggle('calm', on); },
-    demo(hint) { if (current && hint !== 'gate') demo.start(hint.file, hint.to, fileById(current, hint.file)); },
-    setPeople() { /* track C */ },
-    setQueued() { /* track C */ },
+    demo(hint) { if (current) demo.start(hint, hint === 'gate' ? null : findFile(current, hint.file)?.file ?? null); },
+    setPeople(elsewhere) { bars.people.setElsewhere(elsewhere); },
+    setQueued(a) {
+      if (a === queued) return;
+      queued = a;
+      bars.gate.setQueued(a?.type === 'jump');
+      terminal.setQueued(a);
+      seen.state = null;                                 // the dashed line belongs to the windows' contents
+    },
     stopDemo() { demo.stop(); },
 
     close() {
@@ -464,11 +598,13 @@ export function createBattleUi(host: HTMLElement, stage: Stage): BattleHud {
       demo.stop();
       handView.hide();
       cargo.hide();
+      bars.clock.close();
       current = null;
     },
     dispose() {
       removeEventListener('keydown', onKey);
       removeEventListener('resize', measure);
+      bars.dispose();
       root.remove();
     },
   };

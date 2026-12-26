@@ -10,12 +10,13 @@ export interface Placed {
   x: number; y: number;                                  // where the window should go
 }
 
-export interface Circle { x: number; y: number; r: number }
+/** `weight`: how much it hurts to cover it. 1 = an enemy ship. */
+export interface Circle { x: number; y: number; r: number; weight: number }
 
 interface Candidate { side: number; align: number; far: number }   // side: 1 right, -1 left, 2 below, -2 above
 
 const CANDIDATES: Candidate[] = [];
-for (const far of [0, 34, 80, 140, 210]) {
+for (const far of [0, 24, 54, 90, 140, 210]) {
   for (const side of [1, -1]) for (const align of [0.5, 0.2, 0.8, -0.05, 1.05]) CANDIDATES.push({ side, align, far });
   if (far < 140) for (const side of [-2, 2]) for (const align of [0.5, 0.1, 0.9]) CANDIDATES.push({ side, align, far });
 }
@@ -81,7 +82,7 @@ export function layout(items: readonly Placed[], hulls: readonly Circle[], heads
       for (let i = 0; i < CANDIDATES.length; i++) {
         const c = CANDIDATES[i]!;
         const b = place(p, c, bounds, scratch);
-        let cost = c.far * 0.35 + Math.abs(c.align - 0.5) * 8 + (Math.abs(c.side) === 2 ? 16 : 0) - (i === p.spot ? 30 : 0);
+        let cost = c.far * 0.8 + Math.abs(c.align - 0.5) * 8 + (Math.abs(c.side) === 2 ? 16 : 0) - (i === p.spot ? 30 : 0);
         if (Math.abs(c.side) === 1 && c.side * (p.ax - middle) < 0) cost += 22;
         for (const k of keepOut) if (overlap(b, k, 0) > 0) cost += 900;
         if (wire && crosses(wire.x, wire.y, wire.x + wire.w, wire.y + wire.h, b)) cost += 40;
@@ -95,9 +96,9 @@ export function layout(items: readonly Placed[], hulls: readonly Circle[], heads
         }
         for (const h of hulls) {
           const c1 = covers(b, h, 2);
-          if (c1 > 0) cost += 70 + c1 * 320;
+          if (c1 > 0) cost += h.weight * (70 + c1 * 320);
         }
-        for (const h of heads) if (covers(b, h, 4) > 0) cost += 60;
+        for (const h of heads) if (covers(b, h, 4) > 0) cost += 60 * h.weight;
         if (cost < bestCost) { bestCost = cost; best = i; }
       }
       if (best !== p.spot) { p.spot = best; moved = true; }

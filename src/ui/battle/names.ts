@@ -2,11 +2,21 @@ import { FILES } from '../../sim/files';
 import { bodyById } from '../../sim/step';
 import type { Body, State } from '../../sim/types';
 
-// One name per body, the same in the window title, in the terminal and in what you type. Twins are numbered by age.
+// One name per body, the same in the window title, in the terminal and in what you type. Twins are numbered by age, and
+// each keeps its number for the whole battle: a path you typed must not point at another ship because its twin died.
+
+const numbers = new Map<number, number>();               // body id -> which of its name it is
+
+/** A new battle: count from one again. */
+export function forgetNames(): void { numbers.clear(); }
 
 export function bodyTitle(s: State, b: Body): string {
-  let twin = 1;
-  for (const o of s.bodies) if (o.name === b.name && o.id < b.id) twin++;
+  let twin = numbers.get(b.id);
+  if (twin === undefined) {
+    twin = 1;
+    for (const o of s.bodies) if (o.name === b.name && o.id < b.id) twin = Math.max(twin, (numbers.get(o.id) ?? 0) + 1);
+    numbers.set(b.id, twin);
+  }
   return twin === 1 ? b.name : `${b.name} ${twin}`;
 }
 
