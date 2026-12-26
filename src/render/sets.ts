@@ -55,6 +55,8 @@ export class Vignette {
     this.state.youBody = this.ship.id;
   }
 
+  get hull(): HullKind { return this.ship.hull; }
+
   /** `calm`: nothing comes by, the ship only bobs. */
   play(dt: number, calm: boolean): void {
     if (this.leaving >= 0) this.fly(dt);

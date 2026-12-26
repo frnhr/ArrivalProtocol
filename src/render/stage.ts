@@ -3,7 +3,7 @@ import type { Frame, Quality, ScreenSpot, Stage } from '../game/contracts';
 import { HULLS } from '../sim/files';
 import type { Event } from '../sim/types';
 import { createFx } from './fx';
-import { createHulls } from './hulls';
+import { createHulls, SPECS } from './hulls';
 import { lightHulls } from './materials';
 import { LOWEST, Pace, STEPS } from './pace';
 import { createPortraits } from './portrait';
@@ -21,12 +21,14 @@ const FOV = 32;
 const TILT = 50 * DEG;
 /** What must fit: the plane and the gate beside it, with room for a hull that sits on the edge. */
 const FIT = { x: 18.8, xNarrow: 21, near: 10.0, far: -9.2, gateTop: { y: 7.7, z: -10.6 } };
-/** The title's ship: where it hangs (shares of the screen), and how many pixels one unit is there at 1440x900. A tug is 5.65 units long. */
-const BERTH = { x: 0.229, y: 0.622, unit: 46 };
+/** The title's ship: where it hangs (shares of the screen), how many pixels one unit is there at 1440x900, and the longest ship
+ *  that fits between the left edge and the update's window at that size (a dart). Longer ones are drawn smaller. */
+const BERTH = { x: 0.229, y: 0.622, unit: 46, length: 7.3 };
 /** The film looks along the convoy from lower down, so near ships are big and far ones small. */
 const FILM = { tilt: 25 * DEG, distance: 34, at: new THREE.Vector3(1.5, 0, 0.5), drift: 0.55, push: 1.7, close: 15 };
 const CUE_SECONDS: Record<CueName, number> = { leave: 0.9, arrive: 1.9, hop: 0.75, jump: 1.5, death: 1.9, home: 5.5 };
 const CALM_SECONDS = 0.6;               // every cue under reduced motion: a plain fade
+const COVERED_AFTER = 1;                // seconds a covering screen may take to open: until then the picture behind it keeps moving
 const ARROW_REACH = 20;                 // px around an arrowhead that still grabs it
 
 const clamp01 = (v: number): number => Math.min(1, Math.max(0, v));
@@ -57,12 +59,15 @@ function restingPose(aspect: number): { distance: number; aim: number } {
 
 const NOBODY = blank();
 
-/** The stage plus what a dev page needs: `auto` off = nothing moves but through frame() and step(); `paint` off = skip the drawing. */
+/** The stage as its owner holds it, with what a dev page needs: `auto` off = nothing moves but through frame() and step(); `paint` off = skip the drawing. */
 export interface StageHandle extends Stage {
   auto: boolean;
   paint: boolean;
   /** Move what plays by itself (menus, the film, home) on by hand. */
   step(seconds: number): void;
+  /** A screen nothing shows through is coming up: a moment later, when it is all there, the stage stops drawing. Whatever
+   *  comes next (open, idle or film) brings the picture back. */
+  cover(): void;
   readonly info: THREE.WebGLInfo;
   dispose(): void;
 }
@@ -120,6 +125,7 @@ export function buildStage(host: HTMLElement, makeHulls: (ctx: RenderCtx) => Hul
     post.resize(renderer.domElement.width, renderer.domElement.height, step.samples, step.bloom);
     camera.aspect = width / height;
     settle();
+    stale = true;
   }
 
   /** Where the camera rests for what is on now: the battle plane, the title's ship, or the convoy. */
@@ -130,7 +136,8 @@ export function buildStage(host: HTMLElement, makeHulls: (ctx: RenderCtx) => Hul
     rest.tanY = Math.tan((FOV / 2) * DEG); rest.tanX = rest.tanY * camera.aspect;
     if (set instanceof Vignette) {
       // The ship lies at the origin and the camera steps back and aside until it is the right size in the right place.
-      const unit = Math.max(20, BERTH.unit * Math.min(width / 1440, height / 900)), distance = height / (2 * rest.tanY * unit);
+      const { bow, tail } = SPECS[set.hull], fit = Math.min(1, BERTH.length / (bow - tail));
+      const unit = Math.max(20, BERTH.unit * fit * Math.min(width / 1440, height / 900)), distance = height / (2 * rest.tanY * unit);
       rest.pos.set(0, 0, 0).addScaledVector(rest.forward, -distance)
         .addScaledVector(rest.right, (1 - BERTH.x * 2) * rest.tanX * distance).addScaledVector(rest.up, (BERTH.y * 2 - 1) * rest.tanY * distance);
       aim.copy(rest.pos).addScaledVector(rest.forward, distance);
@@ -191,7 +198,7 @@ export function buildStage(host: HTMLElement, makeHulls: (ctx: RenderCtx) => Hul
     move.dolly = move.fov = 0;
     post.tear = post.rush = 0;
     post.cover.w = 0;
-    Object.assign(world.drive, { warp: 0, away: 0, swallow: 0, dawn: 0 });
+    Object.assign(world.drive, { warp: 0, away: 0, flight: 0, swallow: 0, dawn: 0 });
     showShips(true);
   }
 
@@ -205,6 +212,7 @@ export function buildStage(host: HTMLElement, makeHulls: (ctx: RenderCtx) => Hul
     home = false;
     pushing = -1;
     trauma = frozenMs = post.kick = post.flash.w = sinceCut = 0;
+    under = -1;
     pace.ignore(2);
   }
 
@@ -233,6 +241,7 @@ export function buildStage(host: HTMLElement, makeHulls: (ctx: RenderCtx) => Hul
       if (out) showShips(false);
       drive.warp = out ? smooth(0, 0.12, k) : 1 - easeOut(after * 5);
       drive.away = out ? 1 : 1 - easeOut(after * 1.7);
+      drive.flight = k / cut;
       post.rush = out ? 0.55 : 0.55 * (1 - easeOut(after * 2.4));
       post.cover.set(0.80, 1, 0.92, Math.max(0, 1 - k * 9));                    // out of the light the jump ended in
       focus.copy(aim); move.close = 90;
@@ -286,6 +295,9 @@ export function buildStage(host: HTMLElement, makeHulls: (ctx: RenderCtx) => Hul
   let idling = false, quietTicks = 0, lastNow = 0, lastFlow = 0;
   let sinceCut = 0;                       // seconds since open(), idle() or film()
   let painted = false, lost = false;
+  let under = -1;                         // seconds a screen has been over the stage; below 0: none is
+  let stale = false;                      // the canvas was emptied by a resize: even a hidden stage draws once more, for when the screen opens
+  const hidden = (): boolean => under > COVERED_AFTER;
   const pointer = { x: 720, y: 450 };
   const shown: Frame = {
     state: NOBODY, alpha: 0, dt: 0, flow: 0, time: 0, hand: { kind: 'none' }, pointer, plane: { x: 0, z: 0 }, hoverBody: null, hoverFile: null, preview: null,
@@ -306,6 +318,7 @@ export function buildStage(host: HTMLElement, makeHulls: (ctx: RenderCtx) => Hul
     post.flow = idling || cue?.name === 'arrive' || cue?.name === 'home' || world.drive.dawn > 0 ? 1 : shown.flow;
     runCue(dt);
     runPush(dt);
+    world.drive.rush = post.rush;
     post.exposure += (exposure - post.exposure) * (1 - Math.exp(-dt * 5));
     placeCamera(dt, idling && !set);
     world.gateHover = !idling && shown.hoverBody === null && gateUnder(pointer.x, pointer.y);
@@ -328,11 +341,12 @@ export function buildStage(host: HTMLElement, makeHulls: (ctx: RenderCtx) => Hul
   // ---- work done ahead of time
   let compiled = false;
   /**
-   * What the next picture will need, a few milliseconds at a time: models, then shaders, then the next planet. Done while a
-   * menu is up or the player is thinking, so that the first battle and the first explosion find everything ready.
+   * What the next picture will need, a few milliseconds at a time: models, then shaders, then the planet of the film or of
+   * a menu. Done while a menu is up or the player is thinking, so that the first battle and the first explosion find
+   * everything ready. A battle's own planet is painted on the flight there.
    */
   function prepare(): void {
-    if (sinceCut < 1 || cue || lost || (!idling && shown.flow > 0.02)) return;
+    if (sinceCut < 1 || cue || lost || (!idling && !hidden() && shown.flow > 0.02)) return;
     if (!hulls.warm(6)) pace.ignore(0.5);
     else if (!compiled) { compiled = true; post.compile(scene, camera, world.rehearsal()); pace.ignore(1); }
     else if (!world.work()) pace.ignore(0.2);
@@ -347,7 +361,11 @@ export function buildStage(host: HTMLElement, makeHulls: (ctx: RenderCtx) => Hul
     // Only gaps with a picture at both ends say anything about the picture's cost.
     if (auto && painted && !document.hidden && pace.frame(dt * 1000)) grade();
     painted = false;
-    if (++quietTicks >= 4 && (idling || cue || home)) draw(dt);
+    if (under >= 0) under += dt;
+    if (!hidden() || stale) {
+      stale = false;
+      if (++quietTicks >= 4 && (idling || cue || home)) draw(dt);
+    }
     if (handle.paint) prepare();
   }
 
@@ -376,7 +394,7 @@ export function buildStage(host: HTMLElement, makeHulls: (ctx: RenderCtx) => Hul
       cut();
       lightShips(region);
       world.setRegion(region, opts);
-      world.prepare(region, true);
+      if (ctx.reducedMotion) world.prepare(region, true);    // no replay then: the planet from further off is what follows
       world.open(state);
       hulls.open(state);
       fx.open(state);
@@ -438,8 +456,8 @@ export function buildStage(host: HTMLElement, makeHulls: (ctx: RenderCtx) => Hul
     idle(region, lights, opts = {}) {
       put(opts.ship ? new Vignette(opts.ship, say) : null, region);
       world.setRegion(region, { idle: true, lights });
-      // From the title the way leads to the first region, from a map to the ground below it.
-      world.prepare(region === 3 ? 0 : region, false);
+      // Nobody has landed yet: that is a newcomer, and after the title comes the film.
+      if (opts.ship && lights === 0) world.prepare(0, false);
     },
     film() {
       const convoy = new Convoy(say);
@@ -456,6 +474,7 @@ export function buildStage(host: HTMLElement, makeHulls: (ctx: RenderCtx) => Hul
         end() { running = false; },
       };
     },
+    cover() { under = 0; },
     dim(level) { exposure = level; },
     portrait: portraits.portrait,
     setQuality(q) {
