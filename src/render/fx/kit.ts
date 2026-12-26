@@ -6,7 +6,7 @@ import { Decals } from './decals';
 import { makeNoise } from './noise';
 import { Puffs, Shards, Sparks } from './particles';
 import { Ribbons } from './ribbons';
-import { Rings, Streaks, type RingSpec, type StreakKind } from './timed';
+import { Rings, Streaks, keepsMoving, type RingSpec, type StreakKind } from './timed';
 
 /** Frozen time still creeps: smoke, embers and shock rings hang in the air like a held breath. */
 const HELD = 0.06;
@@ -36,10 +36,9 @@ export class Kit {
 
   constructor(readonly ctx: RenderCtx, readonly hulls: HullLayer, readonly group: THREE.Group) {
     this.noise = makeNoise();
-    const low = ctx.quality === 'low';
-    this.puffs = new Puffs(this.noise, ctx.sun, low ? 200 : 420);
-    this.shards = new Shards(ctx.sun, low ? 90 : 220);
-    this.sparks = new Sparks(low ? 700 : 1800);
+    this.puffs = new Puffs(this.noise, ctx.sun, 420);
+    this.shards = new Shards(ctx.sun, 220);
+    this.sparks = new Sparks(1800);
     this.ribbons = new Ribbons(this.noise, 320);
     this.decals = new Decals(this.noise, 320);
     this.ringPool = new Rings(this.decals);
@@ -56,6 +55,9 @@ export class Kit {
   }
 
   advance(dt: number, flow: number): void {
+    // The picture's quality can change in the middle of a battle.
+    const share = this.ctx.quality === 'low' ? 0.42 : 1;
+    this.sparks.share = this.puffs.share = this.shards.share = share;
     this.follow = Math.max(0, this.follow - dt);
     const pace = Math.max(HELD + (1 - HELD) * flow, Math.min(1, this.follow / 0.1));
     this.step = dt * pace;
@@ -84,7 +86,7 @@ export class Kit {
   ring(r: RingSpec): void { this.ringPool.add(this.clock, r); }
 
   streak(kind: StreakKind, a: THREE.Vector3, b: THREE.Vector3, life: number, color: THREE.Color, width: number, arch = 0, delay = 0): void {
-    this.streakPool.add(kind === 'fall' ? this.live : this.clock, kind, a, b, life, color, width, arch, delay);
+    this.streakPool.add(keepsMoving(kind) ? this.live : this.clock, kind, a, b, life, color, width, arch, delay);
   }
 
   // Bodies and files are often gone by the time their event arrives, so remember where each was last drawn.
@@ -95,8 +97,9 @@ export class Kit {
       if (!this.hulls.bodyAt(b.id, p)) p.set(b.x, 0, b.z);
       for (const f of b.files) {
         let q = this.parts.get(f.id);
+        // One that has just changed hands is on no hull yet: until it is, it stays where it was taken from.
         if (!q) this.parts.set(f.id, q = p.clone());
-        if (!this.hulls.partAt(f.id, q)) q.copy(p);
+        this.hulls.partAt(f.id, q);
       }
     }
   }

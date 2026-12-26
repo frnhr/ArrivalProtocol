@@ -14,4 +14,6 @@ export const FIRE = new Color('#ff8a2a');
 export const SPARK = new Color('#ffd58a');
 export const SMOKE = new Color('#8d8790');
 export const GLASS = new Color('#bfe9e4');
+/** Sleep and frost. */
+export const RIME = new Color('#9db3c9');
 export const REFUSED = new Color('#8f98a8');

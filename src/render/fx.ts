@@ -5,11 +5,15 @@ import type { Body, Event, State } from '../sim/types';
 import type { FxLayer, HullLayer, RenderCtx } from './types';
 import { Arrows } from './fx/arrows';
 import * as burst from './fx/bursts';
+import { Carried } from './fx/carried';
 import { MARK } from './fx/decals';
+import { Firelight } from './fx/firelight';
 import { Forecast } from './fx/forecast';
 import { Kit } from './fx/kit';
+import { Omens } from './fx/omens';
 import { AMBER, BONE, CYAN, RED, SMOKE, WHITE } from './fx/palette';
 import { SPARK_SHAPE } from './fx/particles';
+import { CLAW_FLIGHT } from './fx/timing';
 import { Trace } from './fx/trace';
 import { Transfer } from './fx/transfer';
 
@@ -31,6 +35,7 @@ export function createFx(ctx: RenderCtx, hulls: HullLayer): FxLayer {
   const transfer = new Transfer(kit, group);
   const forecast = new Forecast(kit, group, ctx);
   const trace = new Trace(kit);
+  const omens = new Omens(kit), carried = new Carried(kit, group), firelight = new Firelight();
   const wakes = new Map<number, { x: number; z: number; owed: number }>();
   let quiet = 1;                   // standing arrows step back while the future is drawn over them
 
@@ -62,7 +67,7 @@ export function createFx(ctx: RenderCtx, hulls: HullLayer): FxLayer {
     }
     const target = bodyById(before, e.to) ?? bodyById(state, e.to);
     if (target) b.addScaledVector(c, -HULLS[target.hull].r * 0.55);       // it bursts on the skin that faces the gun
-    if (gun?.hook) { kit.streak('claw', a, b, 0.75, color, 0.1, 0.6); return; }
+    if (gun?.hook) { kit.streak('claw', a, b, CLAW_FLIGHT, color, 0.1, 0.6); return; }
     kit.streak('bolt', a, b, FLIGHT / 0.32, color, 0.36);
     burst.muzzle(kit, a, b, color, 1);
     burst.impact(kit, b, a, color, FLIGHT);
@@ -78,8 +83,8 @@ export function createFx(ctx: RenderCtx, hulls: HullLayer): FxLayer {
       case 'mount': {
         transfer.end();
         const to = bodyById(state, e.to);
-        if (to) kit.slotAt(to, e.index, a);
-        kit.partAt(e.file, a);
+        if (!to) break;
+        kit.slotAt(to, e.index, a);
         const color = e.kind === 'update' ? WHITE : CYAN;
         burst.sprayOut(kit, a, 24, color, 7, 0.06, 0.6);
         kit.ring({ style: MARK.ring, at: a, from: 1.9, to: 0.7, life: 0.3, color, alpha: 1.2, flat: false, p: 0.09, pull: 2 });
@@ -107,6 +112,7 @@ export function createFx(ctx: RenderCtx, hulls: HullLayer): FxLayer {
       case 'boom': {
         const nth = list.reduce((n, o, j) => n + (j < i && o.k === 'boom' ? 1 : 0), 0);
         burst.boom(kit, e.x, e.z, e.r, wait + nth * CHAIN);
+        firelight.add(kit.clock, e.x, e.z, e.r, ctx.reducedMotion ? 4 : 9, wait + nth * CHAIN);
         ctx.shake(0.8);
         if (nth === 0) { ctx.hitStop(75); ctx.flash(0.16, '#ffd9a0'); }
         break;
@@ -132,7 +138,14 @@ export function createFx(ctx: RenderCtx, hulls: HullLayer): FxLayer {
         if (kit.bodyAt(e.body, a)) { burst.infected(kit, a, HULLS[hullOf(e.body, state, before)].r * 1.2); ctx.flash(0.25, WHITE); ctx.shake(0.5); ctx.hitStop(90); }
         break;
       case 'eaten': if (kit.partAt(e.file, a)) burst.eaten(kit, a); break;
-      case 'steal': break;             // the claw that came with its shot carries it
+      case 'steal':                    // a claw's own flight came with its shot
+        if (!kit.partAt(e.file, a)) break;
+        carried.add(e.file, e.kind, a, e.scoop === true);
+        if (e.scoop) { burst.scooped(kit, a); ctx.shake(0.08); }
+        break;
+      case 'lit': if (kit.partAt(e.file, a)) burst.lit(kit, a); break;
+      case 'sleep': if (kit.bodyAt(e.body, a)) burst.sleep(kit, a, HULLS[hullOf(e.body, state, before)].r); break;
+      case 'lost': burst.lost(kit, a.set(e.x, 0.3, e.z), HULLS[hullOf(e.body, state, before)].r, e.crew); break;
       case 'forged': if (kit.partAt(e.file, a)) burst.forged(kit, a); break;
       case 'redirect':
         if (kit.bodyAt(e.from, a) && kit.bodyAt(e.to, b)) {
@@ -200,7 +213,7 @@ export function createFx(ctx: RenderCtx, hulls: HullLayer): FxLayer {
   return {
     group,
     open(state) {
-      kit.clear(); arrows.clear(); transfer.end(); forecast.clear(); trace.clear(); wakes.clear();
+      kit.clear(); arrows.clear(); transfer.end(); forecast.clear(); trace.clear(); carried.clear(); firelight.clear(); wakes.clear();
       quiet = 1;
       kit.remember(state);
     },
@@ -215,12 +228,15 @@ export function createFx(ctx: RenderCtx, hulls: HullLayer): FxLayer {
       const s = f.state;
       kit.remember(s);
       kit.advance(f.dt, f.flow);
+      firelight.frame(kit.clock);
       kit.begin();
       const planning = f.preview?.ok === true && s.act === null;
       quiet += ((planning ? 0.45 : 1) - quiet) * (1 - Math.exp(-f.dt * 9));
       // Drawn in order of importance: when the batches are full it is the decoration that goes missing.
       arrows.frame(s, f.alpha, f.hand, f.plane, f.dt, quiet);
       transfer.frame(s, f.alpha);
+      carried.frame();
+      omens.frame(s, f.alpha);
       forecast.frame(f);
       trace.frame(s, f.dt, f.preview);
       trails(s, s.act?.action.type === 'fly');
@@ -228,7 +244,7 @@ export function createFx(ctx: RenderCtx, hulls: HullLayer): FxLayer {
     },
     arrowTip: (body, out) => arrows.tip(body, out),
     dispose() {
-      forecast.clear(); transfer.end();
+      forecast.clear(); transfer.end(); carried.clear(); firelight.clear();
       arrows.dispose(); kit.dispose();
       group.removeFromParent();
     },

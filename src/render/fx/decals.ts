@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { FINISH, FrameBatch, PREMULTIPLIED, quad } from './batch';
+import { GLYPH_COLUMNS, GLYPH_ROWS, makeGlyphs } from './glyphs';
 
 export const MARK = {
   glow: 0,        // soft round light
@@ -13,6 +14,8 @@ export const MARK = {
   pad: 8,         // landing pad for open space. p = thickness in units
   cross: 9,      // a small X. p = thickness in units
   clamp: 10,      // two facing jaws. p = thickness in units, q = how far closed 0..1
+  glyph: 11,      // a sign from glyphs.ts. p = its cell; 0..9 are the digits
+  arc: 12,        // the piece of a ring that faces along `turn`. p = thickness in units
 } as const;
 
 const VERTEX = /* glsl */`
@@ -37,7 +40,7 @@ const VERTEX = /* glsl */`
 
 const FRAGMENT = /* glsl */`
   uniform float uTime;
-  uniform sampler2D uNoise;
+  uniform sampler2D uNoise, uGlyphs;
   varying vec2 vAt;
   varying vec4 vColor;
   varying vec4 vData;
@@ -116,6 +119,18 @@ const FRAGMENT = /* glsl */`
       float teeth = line(abs(vAt.y), w * 1.4, soft) * step(jaw - 0.20, abs(vAt.x)) * step(abs(vAt.x), jaw);
       cover = max(arm, teeth); dark = 0.0;
       light = cover * 0.5 + 0.12 * smoothstep(1.0, 0.0, r);
+    } else if (style == 11) {
+      vec2 grid = vec2(${GLYPH_COLUMNS}.0, ${GLYPH_ROWS}.0);
+      vec2 cell = vec2(mod(p + 0.5, grid.x) - 0.5, grid.y - 1.0 - floor((p + 0.5) / grid.x));
+      vec4 ink = texture2D(uGlyphs, (cell + vAt * 0.5 + 0.5) / grid);
+      cover = smoothstep(0.35, 0.65, ink.r);
+      dark = smoothstep(0.2, 0.8, ink.g) * 1.7;
+      light = cover * 0.15;
+    } else if (style == 12) {
+      float off = abs(atan(vAt.y, vAt.x));
+      cover = line(r - 0.9, w * (1.0 - 0.75 * smoothstep(0.3, 1.0, off)), soft) * step(off, 1.0);
+      dark *= step(off, 1.0);
+      light = 0.5 * smoothstep(0.2, 0.0, abs(r - 0.9)) * smoothstep(1.0, 0.2, off) * smoothstep(1.0, 0.96, r);
     }
     float a = vColor.a;
     gl_FragColor = vec4(tint * (cover + light) * a, clamp(max(cover, dark * 0.45), 0.0, 1.0) * min(a, 1.0) * 0.96);
@@ -124,12 +139,18 @@ const FRAGMENT = /* glsl */`
 
 /** Marks drawn with maths on single quads: flat on the battle plane, or facing the camera. One draw call. */
 export class Decals extends FrameBatch {
+  private readonly glyphs: THREE.Texture;
+
   constructor(noise: THREE.Texture, capacity: number) {
+    const glyphs = makeGlyphs();
     super(quad(), new THREE.ShaderMaterial({
       vertexShader: VERTEX, fragmentShader: FRAGMENT, side: THREE.DoubleSide, ...PREMULTIPLIED,
-      uniforms: { uTime: { value: 0 }, uNoise: { value: noise } },
+      uniforms: { uTime: { value: 0 }, uNoise: { value: noise }, uGlyphs: { value: glyphs } },
     }), ['aPos', 'aColor', 'aData', 'aMode'], capacity);
+    this.glyphs = glyphs;
   }
+
+  override dispose(): void { super.dispose(); this.glyphs.dispose(); }
 
   set time(t: number) { this.mesh.material.uniforms['uTime']!.value = t; }
 
