@@ -11,6 +11,8 @@ const TILT = (50 * Math.PI) / 180; // the battle's own camera angle
 const FILL = 0.94;                 // how much of the picture the ship takes up
 const NOWHERE = 99;                // a wipe front no hull reaches
 const SLICE_MS = 4;                // model work between two breaths of the page
+const KEPT = 48;                   // pictures to remember: every order of files is one, and a run makes hundreds
+const LOADED_MS = 5000;            // by then whoever asked for a picture has loaded it
 
 type Side = Parameters<Portrait>[2];
 const LOOK: Record<Side, { faction: number; lamps: number; drained?: number }> = {
@@ -51,7 +53,7 @@ const DEVELOP = /* glsl */`
 export function createPortraits(renderer: THREE.WebGLRenderer): { portrait: Portrait; dispose(): void } {
   const scene = new THREE.Scene(), camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 1, 200);
   const light = studioLight(0), material = machineMaterial(THREE.FrontSide, light);
-  const pools = new Map<string, Pool>(), pictures = new Map<string, Promise<string>>(), urls: string[] = [];
+  const pools = new Map<string, Pool>(), pictures = new Map<string, Promise<string>>();       // the one not asked for longest comes first
   const raw = new THREE.WebGLRenderTarget(WIDTH * FINE, HEIGHT * FINE, { type: THREE.HalfFloatType, samples: 4 });
   const flat = new THREE.WebGLRenderTarget(WIDTH, HEIGHT, { depthBuffer: false });
   const develop = new THREE.ShaderMaterial({
@@ -139,9 +141,13 @@ export function createPortraits(renderer: THREE.WebGLRenderer): { portrait: Port
     pen.putImageData(image, 0, 0);
     const blob = await new Promise<Blob | null>((done) => { canvas.toBlob(done); });
     if (!blob) throw new Error(`no picture of ${hull}`);
-    const url = URL.createObjectURL(blob);
-    urls.push(url);
-    return url;
+    return URL.createObjectURL(blob);
+  }
+
+  /** Images that already show it keep their pixels; one that was handed it just now still has to load it. */
+  function release(key: string, picture: Promise<string>): void {
+    pictures.delete(key);
+    void picture.then((url) => setTimeout(() => URL.revokeObjectURL(url), LOADED_MS), () => undefined);
   }
 
   // One after another: they share a target and a canvas, and a screen full of ships should not cost one long frame.
@@ -153,14 +159,16 @@ export function createPortraits(renderer: THREE.WebGLRenderer): { portrait: Port
       if (!picture) {
         picture = last.then(() => take(hull, files, side));
         last = picture.catch(() => { pictures.delete(key); });      // the next one still gets its turn, and this one another try
-        pictures.set(key, picture);
       }
+      pictures.delete(key);
+      pictures.set(key, picture);
+      if (pictures.size > KEPT) release(...pictures.entries().next().value!);
       return picture;
     },
     dispose() {
-      for (const url of urls) URL.revokeObjectURL(url);
+      for (const [key, picture] of pictures) release(key, picture);
       for (const p of pools.values()) p.dispose();
-      pictures.clear(); pools.clear();
+      pools.clear();
       raw.dispose(); flat.dispose(); material.dispose(); develop.dispose(); sheet.geometry.dispose();
     },
   };

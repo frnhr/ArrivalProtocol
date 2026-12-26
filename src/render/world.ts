@@ -3,11 +3,12 @@ import type { Frame } from '../game/contracts';
 import { BEAT, HULLS, TUNE } from '../sim/files';
 import type { Event, State } from '../sim/types';
 import { Gate, GATE_RADIUS } from './shaders/gate';
-import { Planet, type PlanetLook, type PlanetPose, type RestView } from './shaders/planet';
+import { Planet, type PlanetPose, type RestView } from './shaders/planet';
 import { BattlePlane, MAX_BLOCKERS } from './shaders/plane';
 import { Stars } from './shaders/stars';
 import { Streaks } from './shaders/streaks';
 import type { RenderCtx, WorldLayer } from './types';
+import { REGIONS, seeded, siteOf, type Hang } from './worlds';
 
 // Everything that is not a ship: planet, sky, sun, weather, the gate and the plane's few marks. It reads the State and
 // never decides anything: how close the planet is, how angry the sun is and how many lamps burn all follow from ticks.
@@ -16,6 +17,8 @@ import type { RenderCtx, WorldLayer } from './types';
 export interface Drive {
   warp: number;                    // stars stretched to lines, planet not there yet
   away: number;                    // planet still far off
+  flight: number;                  // how much of the way out there is behind us: the ground below is painted meanwhile
+  rush: number;                    // the picture is smeared outward
   swallow: number;                 // the gate's tunnel takes over
   dawn: number;                    // down to the surface, sun coming up
 }
@@ -33,48 +36,29 @@ export interface World extends WorldLayer {
   rest(view: RestView, width: number, height: number): void;
   /** Apply ctx.quality to what is on show. */
   regrade(): void;
-  /** The planet that comes next: painted a little at a time by work(), so that opening it does not stutter. */
-  prepare(region: number, idle: boolean): void;
+  /** A region's own planet, for a menu or the film: painted a little at a time by work(), so that opening it does not stutter. */
+  prepare(region: number, menu: boolean): void;
   /** True when there is nothing left to paint ahead. */
   work(): boolean;
-  /** Shaders that are not in the scene now but will be. */
+  /** Shaders that are not in the scene now but will be. Those that paint planets are sent on their way by the same call. */
   rehearsal(): THREE.Object3D;
   /** The graphics context came back empty: paint again what was painted once. */
   restore(): void;
 }
 
-interface Region { look: PlanetLook; tint: string; dust: [string, string]; power: number; battle: Hang; menu: Hang;
-  /** Turns the menu's planet so that land, and with it city lights, lies across the night side. */
-  menuDrift: [number, number] }
-/** A pose in screen terms: positions are in half-frames from the middle, so it holds at every aspect ratio. */
-interface Hang { size: number; x: number; limb: number; sun: [number, number]; light: [number, number, number]; zoom: number }
-
 const DEG = Math.PI / 180;
-const BATTLE: Hang = { size: 57, x: 0, limb: 0.7, sun: [-0.56, 0.82], light: [-0.95, 0.17, 0.0], zoom: 1 };
-const MENU: Hang = { size: 33, x: 0.36, limb: 0.62, sun: [-0.36, 0.60], light: [-0.80, 0.45, -0.36], zoom: 1 };
 const LOW: Hang = { size: 69, x: 0, limb: 0.78, sun: [-0.58, 0.90], light: [-0.88, 0.36, -0.1], zoom: 0.72 };
 const ENTRY_END: Hang = { size: 78, x: 0, limb: 0.86, sun: [-0.45, 1.02], light: [-0.6, 0.75, 0.1], zoom: 0.62 };
 const SURFACE: Hang = { size: 76, x: 0, limb: 0.16, sun: [0.12, 0.21], light: [0.04, 0.16, -1], zoom: 0.8 };
 /** Behind the opening film: a little further out than a battle, so the convoy has sky above it. */
 const FILM: Hang = { size: 50, x: 0.10, limb: 0.60, sun: [-0.60, 0.80], light: [-0.86, 0.34, -0.16], zoom: 1.1 };
+/** Far off: a small globe, lit from the side the sun stands on. */
 const FAR: Hang = { size: 5, x: 0.15, limb: 0.35, sun: [-0.56, 0.82], light: [-0.8, 0.5, 0.2], zoom: 1 };
-
-const REGIONS: readonly Region[] = [
-  { look: { sun: '#fff0da', air: '#46bfe6', dawn: '#ffab52', skyLow: '#0d2c58', skyHigh: '#070d2c', nebula: '#1c3d78', lights: '#ffd08a', cloudiness: 1, shade: 0.27, sunSize: 0.017 },
-    tint: '#a9e4ee', dust: ['#ffe2b0', '#8fd8e6'], power: 1.55, battle: BATTLE, menu: MENU, menuDrift: [-0.6, 0] },
-  { look: { sun: '#ffd0a0', air: '#d9744a', dawn: '#ff6a26', skyLow: '#3a1826', skyHigh: '#150a1e', nebula: '#7a2c34', lights: '#ff7a1e', cloudiness: 0.8, shade: 0.46, sunSize: 0.024 },
-    tint: '#ffcfa6', dust: ['#ffb070', '#c98a7a'], power: 1.35, battle: BATTLE, menu: MENU, menuDrift: [0, 0] },
-  { look: { sun: '#dce9ff', air: '#a99cff', dawn: '#ffc6ee', skyLow: '#1f1d56', skyHigh: '#0a0a26', nebula: '#352c80', lights: '#cfd4ff', cloudiness: 0.7, shade: 0.34, sunSize: 0.013,
-    ring: { axis: [0.20, 0.69, 0.69], span: [1.30, 2.02] } },
-    tint: '#cfcaff', dust: ['#f0ecff', '#a9b4ff'], power: 1.5, battle: { ...BATTLE, size: 53, limb: 0.60 }, menu: MENU, menuDrift: [0, 0] },
-  { look: { sun: '#fff1d4', air: '#62bdff', dawn: '#ffbe74', skyLow: '#0f3c6c', skyHigh: '#071536', nebula: '#22557c', lights: '#ffb347', cloudiness: 0.95, shade: 0.27, sunSize: 0.022 },
-    tint: '#c4ecff', dust: ['#fff0cc', '#a6e0ff'], power: 1.6, battle: BATTLE, menu: { ...MENU, light: [-0.74, 0.40, -0.54] }, menuDrift: [-0.6, 0] },
-];
 
 const GATE_AT = new THREE.Vector3(16.6, 2.6, -9.6);
 const GATE_FACES = new THREE.Vector3(-0.62, 0.34, 0.72);
 /** Where on Arrival's map you come down (radians of drift): a coast, so there is land for the lights. */
-const HOME_COAST = [0.2, -0.3] as const;
+const HOME_COAST = [0.215, -0.3] as const;
 const NO_DRIFT = [0, 0] as const;
 const FLARE_WARN = 3;              // beats of build-up before a flare lands
 const SWEEP_SECONDS = 0.6;
@@ -85,12 +69,6 @@ const lightsFor = (people: number): number => (people <= 0 ? 0 : Math.max(0.3, M
 const clamp01 = (v: number): number => Math.min(1, Math.max(0, v));
 const smooth = (a: number, b: number, v: number): number => { const t = clamp01((v - a) / (b - a)); return t * t * (3 - 2 * t); };
 const mix = (a: number, b: number, t: number): number => a + (b - a) * t;
-
-/** A small seeded generator: the same sky every time, so a system looks the same when you come back to it. */
-function seeded(seed: number): () => number {
-  let s = seed;
-  return () => { s = (s * 1664525 + 1013904223) >>> 0; return s / 4294967296; };
-}
 
 function blend(out: Hang, to: Hang, t: number): void {
   if (t <= 0) return;
@@ -119,13 +97,14 @@ export function createWorld(ctx: RenderCtx): World {
   group.add(planet.mesh, stars.mesh, plane.group, gate.group, dust.mesh, warpLines.mesh, plasmaFine.mesh, plasmaBroad.mesh);
   ctx.scene.add(group);
 
-  const drive: Drive = { warp: 0, away: 0, swallow: 0, dawn: 0 };
+  const drive: Drive = { warp: 0, away: 0, flight: 0, rush: 0, swallow: 0, dawn: 0 };
   const now: Hang = { size: 0, x: 0, limb: 0, sun: [0, 0], light: [0, 0, 0], zoom: 1 };
   const pose: PlanetPose = { size: 1, yaw: 0, limb: 0, sunYaw: 0, sunPitch: 0, light: now.light, zoom: 1 };
   const axes = new THREE.Matrix3(), at = new THREE.Vector3(), hot = new THREE.Color(), cool = new THREE.Color();
   let view: RestView | null = null, width = 1, height = 1;
-  let region = 0, idle = false, entry = false, film = false, lights = 0;
+  let site = siteOf(0), region = 0, idle = false, entry = false, film = false, lights = 0;
   let settled = 0;                        // 0..1: the towns of the people who just landed, lighting up after the dawn
+  let landing = false;                    // the dawn has begun
   let side = -1;                          // which side the sun stands on: a flare must come from where the rules say
   let clock = 0, dustTravel = 0, warpTravel = 0, plasmaTravel = 0, cloudTravel = 0;
   let sweep = -1, wash = 0, burst = 0, scorch = 0, haze = 0, ember = 0, near = 0;
@@ -134,22 +113,23 @@ export function createWorld(ctx: RenderCtx): World {
     const r = REGIONS[region]!;
     planet.setLow(ctx.quality === 'low');
     // The film flies over the ground the first battle is fought on.
-    planet.dress(region, r.look, idle && !film, skinSize());
+    planet.dress(site.ground, site.look, idle && !film, skinSize());
     planet.u.uSunColor.value.multiplyScalar(r.power);
   }
   const skinSize = (): number => (ctx.quality === 'high' ? 2048 : 1024);
 
   function setRegion(next: number, opts: Parameters<WorldLayer['setRegion']>[1] = {}): void {
-    const r = REGIONS[next];
+    const r = REGIONS[next], to = siteOf(next, opts.world);
     if (!r) throw new Error(`no region ${next}`);
-    region = next; idle = opts.idle ?? false; entry = opts.entry ?? false; film = opts.film ?? false; lights = opts.lights ?? 0; settled = 0;
+    if (to.ground.key !== site.ground.key) cloudTravel = 0;     // come to a new place where it looks best, not where the last one had drifted to
+    site = to; region = next; idle = opts.idle ?? false; entry = opts.entry ?? false; film = opts.film ?? false; lights = opts.lights ?? 0; settled = 0;
     wear();
     planet.u.uLights.value = 1;
     planet.u.uCalm.value = idle ? 0 : 1;
     plane.uniforms.uTint.value.set(r.tint);
     plane.uniforms.uSunColor.value.set(r.look.sun).lerp(hot.set(r.look.dawn), 0.45).multiplyScalar(1.5);
     dust.tint(hot.set(r.dust[0]), cool.set(r.dust[1]));
-    warpLines.tint(hot.set('#ffffff'), cool.set(r.look.air).multiplyScalar(1.4));
+    warpLines.tint(hot.set('#ffffff'), cool.set(site.look.air).multiplyScalar(1.4));
     side = -1; near = 0; sweep = -1; wash = burst = scorch = haze = ember = 0;
     ctx.sun.set(-0.4, 0.62, -0.67).normalize();
   }
@@ -169,7 +149,7 @@ export function createWorld(ctx: RenderCtx): World {
       if (e.k === 'flare') {
         sweep = 0; wash = 1; burst = 1;
         ctx.shake(0.55);
-        ctx.flash(0.4, REGIONS[region]!.look.dawn);
+        ctx.flash(0.4, site.look.dawn);
       } else if (e.k === 'scorch') {
         scorch = 1;
         ctx.shake(0.5);
@@ -224,7 +204,7 @@ export function createWorld(ctx: RenderCtx): World {
     plane.group.visible = gate.group.visible = !idle && space > 0 && drive.away < 0.5;
 
     // Hang the planet: the region's pose, pulled toward low orbit, the ground, the far distance or the dawn.
-    const home = film ? FILM : idle ? r.menu : r.battle;
+    const home = film ? FILM : idle ? r.menu : site.battle;
     now.size = home.size; now.x = home.x; now.limb = home.limb; now.zoom = home.zoom;
     now.sun[0] = home.sun[0]; now.sun[1] = home.sun[1];
     now.light[0] = home.light[0]; now.light[1] = home.light[1]; now.light[2] = home.light[2];
@@ -238,24 +218,30 @@ export function createWorld(ctx: RenderCtx): World {
     pose.size = now.size * DEG; pose.zoom = now.zoom;
     pose.yaw = Math.atan(now.x * view.tanX); pose.limb = Math.atan(now.limb * view.tanY);
     pose.sunYaw = Math.atan(now.sun[0] * view.tanX); pose.sunPitch = Math.atan(now.sun[1] * view.tanY);
-    planet.hang(view, pose, r.look.ring?.axis);
+    planet.hang(view, pose, site.look.ring?.axis);
     planet.follow(ctx.camera);
+    planet.wear(drive.away >= 1 ? drive.flight : null);
 
     // Clouds turn even while time is stopped: frozen is not dead.
-    const rush = 1 + near * 3 + done * done * 30 + drive.dawn * 4;
+    const rush = (1 + near * 3 + done * done * 30) * space + drive.dawn * 4 * (1 - settled) + 0.1 * settled;
+    // However far a long battle has let the planet turn, you come down on the same coast. The turn hides in the white.
+    if (drive.dawn > 0 && !landing) cloudTravel = 0;
+    landing = drive.dawn > 0;
     cloudTravel += f.dt * pace * rush * (idle ? 0.8 : 1);
     const drift = idle && !film ? r.menuDrift : NO_DRIFT;
     u.uSpin.value.set(-cloudTravel * 0.0011 + drift[0] + drive.dawn * HOME_COAST[0], drift[1] + drive.dawn * HOME_COAST[1]);
     u.uCloudSpin.value.set(-cloudTravel * 0.0021, -cloudTravel * 0.0034, 0.1);
+    u.uCloudiness.value = site.look.cloudiness * (1 - 0.5 * drive.dawn);     // the towns are what this picture is about
     u.uTime.value = clock % 3600;
     // The people you just landed: first lamps as the ground comes up, whole towns while they are being counted.
     if (drive.dawn >= 1) settled = Math.min(1, settled + f.dt / ARRIVE_SECONDS);
     if (region === 3) u.uLights.value = Math.max(lightsFor(lights), drive.dawn * 0.45 + settled * 0.85);
     u.uSunPower.value = 1 + warn * 1.6 + burst * 3.5;
+    u.uDisc.value = smooth(0.2, 0, drive.rush);         // smeared, the hard white disc would be a sausage; its glow is just a streak of light
     u.uBlue.value = Math.max(smooth(0.45, 1.05, done) * 0.85 * space, smooth(0.25, 1, drive.dawn) * 0.3);
     haze = Math.max(near, done * 0.8, scorch) * space;
     u.uHeat.value = near * 0.6 + (entry ? (0.12 + scorch * 0.5) * space : 0);
-    u.uCalm.value = idle ? 0 : (1 - near * 0.5 - done * 0.7) * space;
+    u.uCalm.value = idle ? 0 : (1 - near * 0.5 - done * 0.7) * space * (1 - drive.away);
     stars.frame(planet, clock, drive.warp, (1 - u.uBlue.value) * (1 - drive.swallow), width, height);
 
     dustTravel += f.dt * (0.25 + f.flow * 1.6) * (1 + near * 2 + done * 6);
@@ -283,9 +269,9 @@ export function createWorld(ctx: RenderCtx): World {
     locate: () => null,
     setRegion, open, events, frame,
     regrade: wear,
-    prepare(next, menu) { planet.prepare(next, menu, skinSize()); },
+    prepare(next, menu) { planet.prepare(siteOf(next).ground, menu, skinSize()); },
     work: () => planet.work(),
-    rehearsal: () => planet.rehearsal(),
+    rehearsal() { planet.link(); return planet.rehearsal(); },
     restore() { planet.forget(); wear(); },
     rest(next, w, h) {
       view = next; width = w; height = h;

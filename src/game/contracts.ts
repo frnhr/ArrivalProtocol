@@ -48,8 +48,9 @@ export interface ScreenSpot { x: number; y: number; r: number; visible: boolean 
 /** The 3D world. */
 export interface Stage {
   readonly element: HTMLElement;
-  /** Show a battle. `region` 0..3 picks planet, sun and palette. */
-  open(state: State, region: number, opts?: { entry?: boolean }): void;
+  /** Show a battle. `region` 0..3 picks sky and sun, `world` the planet: from the system's seed (node.spec.seed), as the map
+   *  does it, and grey where only a derelict is left. Without it, it is the planet of the opening film. */
+  open(state: State, region: number, opts?: { entry?: boolean; world?: { seed: number; dead: boolean } }): void;
   /** Called after each tick with what it produced; `before` is the state one tick earlier. */
   events(list: Event[], state: State, before: State): void;
   frame(f: Frame): void;
