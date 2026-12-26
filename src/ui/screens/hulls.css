@@ -1,0 +1,9 @@
+/* Flat hulls: the paint of the 3D models. Bone decks and rust everywhere; the stripe and the windows say whose it is. */
+.hull { display: block; width: 100%; height: auto; overflow: visible; --lit: #b3a78f; --mid: #766b5b; --low: #37404b; --paint: #85503a; --stripe: #8d8577; --win: #202b34; --fire: #1c262e; }
+.hull path { stroke: #0a1118; stroke-width: 2.2; stroke-linejoin: round; paint-order: stroke; }
+.hull .h-deck, .hull .h-slot, .hull .h-stripe, .hull .h-fire, .hull .h-glass { stroke: none; }
+.h-lit { fill: var(--lit); } .h-mid { fill: var(--mid); } .h-low { fill: var(--low); } .h-paint { fill: var(--paint); } .h-stripe { fill: var(--stripe); }
+.h-deck { fill: #141b24; } .h-slot { fill: #38434f; } .h-fire { fill: var(--fire); } .h-glass { fill: #d9333f; } .h-win { fill: var(--win); }
+.hull-mine, .hull-freed { --lit: #e2d3b4; --mid: #a3896a; --low: #3b4552; --paint: #b9512c; --win: var(--people); --fire: #ff9a5c; }
+.hull-mine { --stripe: var(--you); } .hull-freed { --stripe: var(--people); }
+.hull-rival { --lit: #ffffff; --mid: #c3d2e6; --low: #7f91ab; --paint: #dde7f4; --stripe: #ffffff; --win: #55657d; --fire: #dfe9f8; }

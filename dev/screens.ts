@@ -2,22 +2,24 @@ import '../src/ui/tokens.css';
 import { greedy, play } from '../src/sim/bots';
 import type { State } from '../src/sim/types';
 import { choices, newRun, openNode, settle, UNLOCKABLE, type Outcome, type Run } from '../src/sim/run';
-import { deathScreen, homeScreen, hullSvg, mapScreen, openingFilm, outcomeCard, pauseMenu, settingsPanel, STAMPS, stampHtml, titleScreen } from '../src/ui/screens';
+import { deathScreen, homeScreen, hullSvg, mapScreen, notice, openingFilm, outcomeCard, pauseMenu, restartDialog, settingsPanel, STAMPS, stampHtml, titleScreen } from '../src/ui/screens';
 import { takeOverClock } from '../src/ui/screens/clock';
 import { paintPlanet } from '../src/ui/screens/starmap';
-import type { ComboId, HullKind } from '../src/sim/types';
+import type { ComboId, HullKind, PatchId } from '../src/sim/types';
+import type { ScreenOpts } from '../src/ui/screens';
 
 // Every screen with states from real battles: dev/screens.html?show=map&nodes=5&seed=abc
-//   show    title film map outcome patch death home pause settings hulls   (or `flow`: the whole loop, played by hand)
+//   show    title film map outcome patch death pick restart notice home pause settings hulls   (or `flow`: the whole loop, played by hand)
 //   nodes   how many systems the greedy bot has already played
-//   stage   the real 3D world behind
+//   stage   the real 3D world behind, and its portraits (portraits: only those)
+//   gift lost patches=a,b dawn    what an outcome or the home screen shows on top
 //   manual  stop the clock; then window.__advance(seconds) steps every animation
 const q = new URLSearchParams(location.search);
 const show = q.get('show') ?? 'title', seed = q.get('seed') ?? 'abc', nodes = Number(q.get('nodes') ?? 0);
 const host = document.getElementById('app')!;
 const log = (...x: unknown[]): void => console.log('[screens]', ...x);
 const landed = 48_210;
-const opts = { reducedMotion: q.has('reduced') };
+const opts: ScreenOpts = { reducedMotion: q.has('reduced') };
 const w = window as unknown as Record<string, unknown>;
 if (q.has('manual')) w.__advance = takeOverClock();
 
@@ -25,7 +27,10 @@ if (q.has('manual')) w.__advance = takeOverClock();
 async function backdrop(region: number): Promise<void> {
   if (q.has('stage')) {
     const [{ buildStage }, { createHulls }, { createFx }] = await Promise.all([import('../src/render/stage'), import('../src/render/hulls'), import('../src/render/fx')]);
-    buildStage(host, createHulls, createFx, () => undefined).idle(region, landed);
+    const stage = buildStage(host, createHulls, createFx, () => undefined);
+    stage.idle(region, landed);
+    opts.portrait = stage.portrait;
+    if (q.has('dawn')) void stage.cue('home');
     return;
   }
   host.style.background = 'radial-gradient(1px 1px at 20% 12%, #fff, transparent), radial-gradient(1px 1px at 70% 8%, #fff, transparent), linear-gradient(#050a16, #0b1830)';
@@ -69,6 +74,10 @@ const openSettings = (): Promise<void> => settingsPanel(host, settings, { ...opt
 const CHANGELOG = 'ARRIVAL PROTOCOL 1.3\n[######X......] 6 of 13 systems\n1,110 people home, 540 lost\nBest trick: Return to sender x3\nLast command: mv you.ai tug/\nUpdated by: TWIN / gun.sys';
 
 async function main(): Promise<void> {
+  if (q.has('portraits')) {
+    const [{ createPortraits }, { WebGLRenderer }] = await Promise.all([import('../src/render/portrait'), import('three')]);
+    opts.portrait = createPortraits(new WebGLRenderer({ alpha: true })).portrait;
+  }
   await backdrop(show === 'home' ? 3 : Number(q.get('region') ?? 0));
   const title = (quick = false): Promise<string> => titleScreen(host, { ...opts, version: '1.3', peopleLanded: landed, quick, muted: false, onMute: () => false,
     save: q.has('save') ? { version: '1.3', install: 25, people: 1840, systems: 4 } : null, daily: { label: '26 Dec', state: 'new', people: 0 }, found: { n: 3, of: 9 },
@@ -82,19 +91,30 @@ async function main(): Promise<void> {
   if (show === 'outcome' || show === 'patch') {
     const run = played(Math.max(1, nodes));
     const o = last!;
-    if (show === 'patch') { o.patches = ['returns']; run.patches = ['returns']; } else o.patches = [];
+    o.patches = show === 'patch' ? (q.get('patches') ?? 'returns').split(',') as PatchId[] : [];
+    run.patches = o.patches.slice();
+    if (q.has('lost')) o.lost = Number(q.get('lost') || 540);
+    if (q.has('gift')) {
+      o.freed = [{ name: 'CARRIER', hull: 'carrier', crew: 900, follows: true }, ...o.freed.slice(0, 2)];
+      run.fleet = [run.fleet[0]!, { hull: 'carrier', name: 'CARRIER', files: ['clock', 'launcher', 'plate'], crew: 900 }, ...run.fleet.slice(1, 2)];
+      o.people += 900; o.gained += 900;
+      o.gift = { ship: 'CARRIER', files: ['clock', 'launcher'] };
+    }
     if (q.has('rich')) { o.combos = (q.get('rich') || 'return,trojan,trojan,crossfire').split(',') as ComboId[]; }
     await outcomeCard(host, o, run, { ...opts, installBefore: before });
   }
-  if (show === 'death') {
+  if (show === 'restart') await restartDialog(host, opts);
+  if (show === 'notice') await notice(host, { title: 'Fixed an issue where one device could not be updated.', effect: 'every system one step harder', button: 'Great!' }, opts);
+  if (show === 'death' || show === 'pick') {
     const run = played(nodes);
-    log(await deathScreen(host, run, { ...opts, nextVersion: '1.4', changelog: CHANGELOG, killer: 'TWIN / gun.sys', lastCommand: 'mv you.ai tug/', choices: [{ kind: 'file', file: UNLOCKABLE[0]! }, { kind: 'start', id: 'dart' }, { kind: 'file', file: 'forge' }] }));
+    run.lost = 540;
+    log(await deathScreen(host, run, { ...opts, nextVersion: '1.4', changelog: CHANGELOG, killer: 'TWIN / gun.sys', lastCommand: 'mv you.ai tug/', pickOnly: show === 'pick', choices: q.has('nochoice') ? [] : [{ kind: 'file', file: UNLOCKABLE[0]! }, { kind: 'start', id: 'dart' }, { kind: 'file', file: 'forge' }] }));
   }
   if (show === 'home') {
     const run = played(nodes);
     run.combos = { return: 4, trojan: 2, crossfire: 1, hijack: 1, chain: 3, eviction: 1, regift: 1, lastsecond: 2 };
-    run.done = 'home'; run.safe = 3140; run.install = 88; run.battles = 13; run.beats = 412; run.seconds = 1711;
-    await homeScreen(host, run, { ...opts, total: landed + 3140, nextVersion: '1.4', changelog: CHANGELOG, choices: [{ kind: 'file', file: UNLOCKABLE[0]! }, { kind: 'start', id: 'dart' }, { kind: 'file', file: 'forge' }] });
+    run.done = 'home'; run.safe = 3140; run.install = 88; run.battles = 13; run.beats = 412; run.seconds = 1711; run.lost = 540;
+    log(await homeScreen(host, run, { ...opts, total: landed + 3140, nextVersion: '1.4', changelog: CHANGELOG, choices: [{ kind: 'file', file: UNLOCKABLE[0]! }, { kind: 'start', id: 'dart' }, { kind: 'file', file: 'forge' }] }));
   }
   if (show === 'pause') log(await pauseMenu(host, opts));
   if (show === 'settings') await openSettings();

@@ -124,7 +124,8 @@ export interface Outcome {
   install: number;
 }
 
-const PATCH_FOR: Partial<Record<ComboId, PatchId>> = {
+/** Which patch answers which trick; the outcome shows that trick's stamp being struck. */
+export const PATCH_FOR: Partial<Record<ComboId, PatchId>> = {
   return: 'returns', lastsecond: 'cases', pickpocket: 'cases', hijack: 'cabin', crossfire: 'aimassist', ghostship: 'dampers',
   trojan: 'dampers', chain: 'dampers', demolition: 'dampers', eviction: 'fasttrace', blackhole: 'gravity', tablecloth: 'cases', defused: 'returns',
 };
