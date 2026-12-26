@@ -1,0 +1,23 @@
+@import '@fontsource/jetbrains-mono/latin-400.css';
+@import '@fontsource/jetbrains-mono/latin-500.css';
+
+:root {
+  --ink: #D8DAD3;
+  --ink-2: #A9ADA6;
+  --dim: #7C827B;
+  --rule: rgba(216, 218, 211, .17);
+  --rule-2: rgba(216, 218, 211, .38);
+  --pane: rgba(9, 11, 11, .84);
+  --pane-2: rgba(14, 16, 16, .95);
+  --lift: rgba(216, 218, 211, .07);
+  --amber: #C9973F;
+  --amber-wash: rgba(201, 151, 63, .13);
+  --red: #A8443A;
+  --red-ink: #D0786C;
+  --red-wash: rgba(168, 68, 58, .17);
+  --mono: 'JetBrains Mono', 'IBM Plex Mono', ui-monospace, 'DejaVu Sans Mono', monospace;
+  --sans: 'IBM Plex Sans', 'Helvetica Neue', Helvetica, Arial, sans-serif;
+  --t-s: 11px;
+  --t-m: 12px;
+  --t-l: 13px;
+}

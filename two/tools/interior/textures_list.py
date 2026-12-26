@@ -1,0 +1,3 @@
+PROPS = [['utility_box_01', 'utility_box_02', 'power_box_01', 'metal_tool_chest'], ['barrel_03', 'korean_fire_extinguisher_01', 'portable_generator', 'medical_box'],
+         ['industrial_storage_cart', 'worn_metal_rack', 'industrial_pastic_container', 'vintage_spacecraft_instrument'], ['security_camera_01', 'portable_welding_cart', 'old_military_compressor', 'ammo_box']]
+TRIS = dict(utility_box_01=1500, utility_box_02=2000, power_box_01=2600, barrel_03=900, ammo_box=900, medical_box=900, korean_fire_extinguisher_01=1500, metal_tool_chest=2200, portable_generator=4500, old_military_compressor=5000, portable_welding_cart=4500, worn_metal_rack=1600, industrial_pastic_container=1800, security_camera_01=1200, vintage_spacecraft_instrument=1600, industrial_storage_cart=2600)
