@@ -32,7 +32,7 @@ export class Bars {
   private measured = Infinity;                           // seconds since
   private gateVersion = -1;
 
-  constructor(root: HTMLElement, private readonly view: View) {
+  constructor(root: HTMLElement, private readonly view: View, terminal: Zone) {
     this.installFill = div('bt-install-fill', div('bt-install', root));
     const label = div('bt-install-label', root, 'INSTALLING 2.0 ');
     this.installText = document.createElement('span');
@@ -51,7 +51,7 @@ export class Bars {
     this.fuse = new Fuse(root);
     const box = (): Zone['box'] => ({ x: 0, y: 0, w: 0, h: 0 });
     this.fixed = [
-      this.clock.zone, this.people.zone, this.fuse.zone,
+      this.clock.zone, this.people.zone, this.fuse.zone, terminal,
       { press: true, el: this.mute, box: box(), tip: () => ({ title: 'SOUND', text: '', key: 'M' }) },
       { press: true, el: this.pause, box: box(), tip: () => ({ title: 'PAUSE', text: '', key: 'Esc' }) },
     ];

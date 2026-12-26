@@ -30,6 +30,8 @@ export interface Outlook {
   hover: number | null;
   sun: number;                                           // beats until a flare, while it is close enough to matter; else 0
   sunlit: ReadonlySet<number>;                           // bodies it would hit
+  digBody: number | null;                                // the folder the wanted file is in
+  digPast: number;                                       // and how many files on top of it are in the way
 }
 
 /** You planted it in their ship, and it is burning down. */
@@ -125,6 +127,7 @@ export class Tile {
     on.toggle('locked', index > 0 && b.files[index - 1]!.kind === 'lock' && b.id !== s.youBody);
     on.toggle('held', look.held === f.id);
     on.toggle('hover', look.hover === f.id);
+    on.toggle('inway', look.digBody === b.id && index < look.digPast);
     on.toggle('doomed', look.rmTarget === f.id);
     const burnsAt = look.burns.get(f.id), takenAt = look.takes.get(f.id), scoopedAt = look.scoops.get(f.id);
     const fuse = fuseLit(b, f);
@@ -146,6 +149,9 @@ export class Tile {
     on.toggle('digging', digging);
     if (this.kind === 'you') on.toggle('scared', index === 0 || burnsAt !== undefined || takenAt !== undefined);
   }
+
+  /** Something is about to happen to it. */
+  get marked(): boolean { return this.shownMark !== null; }
 
   private setMark(mark: Mark | null, beats: number): void {
     if (mark !== this.shownMark) {

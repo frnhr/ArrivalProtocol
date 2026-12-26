@@ -21,8 +21,6 @@ export class Clock {
   onPeek: ((on: boolean) => void) | null = null;
   /** Let one beat pass. */
   onRun: (() => void) | null = null;
-  /** It was held down, and the next beat would be your last. */
-  onWarn: (() => void) | null = null;
   private readonly el: HTMLDivElement;
   private readonly dial: SVGSVGElement;
   private readonly word: HTMLSpanElement;
@@ -35,7 +33,6 @@ export class Clock {
   private peeking = false;
   private pressed = false;
   private pressedFor = 0;
-  private warnedAt = -1;                                 // tick of the warning: pressing again at once means it
   private lastTurn = NaN;
   private readonly release = (): void => { this.pressed = false; };
 
@@ -77,7 +74,7 @@ export class Clock {
   /** Before the first real move a newcomer's only labelled key would be the one that kills. */
   hideKey(on: boolean): void { this.el.classList.toggle('keyless', on); }
 
-  close(): void { this.pressed = false; this.warnedAt = -1; this.peek(false); }
+  close(): void { this.pressed = false; this.peek(false); }
   dispose(): void {
     removeEventListener('pointerup', this.release);
     removeEventListener('pointercancel', this.release);
@@ -98,8 +95,12 @@ export class Clock {
 
     if (this.pressed && free && !act) {
       this.pressedFor += f.dt;
-      if (waiting?.dead && this.warnedAt !== s.tick) { this.warnedAt = s.tick; this.pressed = false; this.onWarn?.(); }
-      else if (this.pressedFor > LOOK || this.rested > LOOK * 2) { this.pressedFor = LOOK * 2; this.onRun?.(); }
+      if (this.pressedFor > LOOK || this.rested > LOOK * 2) {
+        this.pressedFor = LOOK * 2;
+        this.onRun?.();
+        // Refused, because that beat kills you: like SPACE it takes a new press, and a double click is not an answer.
+        if (!s.act) { this.pressed = false; this.rested = 0; }
+      }
     }
 
     // --- what one more beat would bring
