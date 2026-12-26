@@ -10,7 +10,7 @@ import { createSound } from '../audio';
 import { createStage, type StageHandle } from '../render/stage';
 import { createBattleUi } from '../ui/battle';
 import {
-  closeScreens, deathScreen, homeScreen, mapScreen, notice, openingFilm, outcomeCard, pauseMenu, restartDialog, settingsPanel, titleScreen,
+  closeScreens, deathScreen, homeScreen, mapScreen, notice, openingFilm, outcomeCard, pauseMenu, restartDialog, settingsPanel, showMuted, titleScreen,
   type AfterRun, type ScreenOpts, type Unlock,
 } from '../ui/screens';
 import { runBattle, type Battle, type Moment } from './battle';
@@ -29,6 +29,9 @@ const HINT_FIRST = 3.5, HINT_RETRY = 0.8, HINT_SECOND = 12;
 const MAX_BETA = 3;
 
 type Next = AfterRun['next'];
+
+/** Everybody on your side of a battle: your own crew and the ships you freed. */
+const aboard = (s: State): number => s.bodies.reduce((n, b) => n + (b.freed || b.id === s.youBody ? b.crew : 0), 0);
 
 /** The whole game from the title on. Never returns: every run ends back at the update dialog. */
 export async function play(host: HTMLElement): Promise<never> {
@@ -53,6 +56,7 @@ export async function play(host: HTMLElement): Promise<never> {
     stage.setReducedMotion(s.reducedMotion);
     ui.setReducedMotion(s.reducedMotion);
     ui.setMuted(s.muted);
+    showMuted(s.muted);
     sound.setVolume(s.muted ? 0 : s.music, s.muted ? 0 : s.effects);
   }
   function toggleMute(): boolean {
@@ -116,7 +120,7 @@ export async function play(host: HTMLElement): Promise<never> {
     const at = node ?? (run.at === null ? null : nodeById(run, run.at));
     const now = {
       files: me ? me.files.map((f) => f.kind) : run.fleet[0]!.files,
-      people: field ? field.bodies.reduce((n, b) => n + (b.freed || b === me ? b.crew : 0), run.safe) : people(run),
+      people: field ? run.safe + aboard(field) : people(run),
       install: field ? installAfter(run, field.tick) : run.install,
       ...(at ? { place: `${at.name} / ${REGIONS[REGION_OF(at.col)]!}` } : {}),
     };
@@ -253,9 +257,16 @@ export async function play(host: HTMLElement): Promise<never> {
     return rng.shuffle([...rng.shuffle(files).slice(0, starts.length ? 2 : 3), ...rng.shuffle(starts).slice(0, 1)]);
   }
 
+  /** Your ship is gone, and nobody still aboard gets home without you: the battle's dead and its living all count as lost. */
+  function wreck(run: Run, s: State): void {
+    run.done = 'dead';
+    run.lost += s.lost + aboard(s);
+    run.fleet = run.fleet.map((f) => ({ ...f, crew: 0 }));
+  }
+
   /** Book a finished run the moment it is certain. From here on only the reward is open, and that waits in the save. */
   function finishRun(slot: Slot, run: Run, end: { killer: string | null; lastCommand: string | null }): Pending {
-    const home = run.done === 'home' ? people(run) : run.safe;
+    const home = people(run);
     const choices = unlockChoices(run);
     meta.runs++;
     meta.minor++;
@@ -290,7 +301,9 @@ export async function play(host: HTMLElement): Promise<never> {
     if (after.pick?.kind === 'start') { meta.starts.push(after.pick.id); meta.lastStart = after.pick.id; }
     meta.pending = null;
     saveMeta(meta);
-    return after.next;
+    // After a daily your own run may still wait. Flying on would drop you into it without what you just picked, so the
+    // title offers it instead, and the pick comes along on your next new run.
+    return after.next === 'fly' && loadRun('run') ? 'title' : after.next;
   }
 
   // ------------------------------------------------------------ a run
@@ -354,7 +367,7 @@ export async function play(host: HTMLElement): Promise<never> {
         slot, run, node, fight, first, retry,
         onDead(m) {
           if (first) { save(slot, run, null); return; }  // the very first battle simply starts again
-          run.done = 'dead';
+          wreck(run, m.state);
           clock(null);
           dead = finishRun(slot, run, { killer: m.state.killer, lastCommand: m.lastCommand });
         },
