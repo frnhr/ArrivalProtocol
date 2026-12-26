@@ -3,7 +3,7 @@ import type { FileKind, HullKind } from '../../sim/types';
 import { HULLS } from '../../sim/files';
 import { MARK } from './decals';
 import type { Kit } from './kit';
-import { AMBER, BONE, CYAN, FIRE, GLASS, GRAPHITE, RED, RUST, SMOKE, SPARK, WHITE } from './palette';
+import { AMBER, BONE, CYAN, FIRE, GLASS, GRAPHITE, RED, RIME, RUST, SMOKE, SPARK, WHITE } from './palette';
 import { SPARK_SHAPE } from './particles';
 
 // Recipes: what each thing that happens throws into the air.
@@ -174,6 +174,46 @@ export function freed(kit: Kit, p: THREE.Vector3, r: number, crew: number, delay
   }
 }
 
+/**
+ * A ship goes down with people aboard. No bang of its own: once the fire has thinned, a few lights leave the wreck, drift
+ * apart and go out, one after another.
+ */
+export function lost(kit: Kit, p: THREE.Vector3, r: number, crew: number): void {
+  const lights = Math.min(16, 5 + Math.round(crew / 40));
+  for (let i = 0; i < lights; i++) {
+    const a = Math.random() * 6.283, d = r * Math.sqrt(Math.random()) * 0.9, s = rand(0.15, 0.5);
+    kit.sparks.emit(0.15 + i * 0.1, rand(2.6, 5.2), p.x + Math.cos(a) * d, rand(0.3, 0.9), p.z + Math.sin(a) * d,
+      Math.cos(a) * s, rand(0.1, 0.45), Math.sin(a) * s, AMBER, mote, rand(0.2, 0.32), 0.35, 0, 1.3);
+  }
+}
+
+/** Cold settles on a ship: rime drifts down and stays. */
+export function sleep(kit: Kit, p: THREE.Vector3, r: number): void {
+  p.y = 0.1;
+  kit.ring({ style: MARK.ring, at: p, from: r * 1.9, to: r * 1.1, life: 0.9, color: RIME, alpha: 0.8, p: 0.05 });
+  for (let i = kit.count(46); i > 0; i--) {
+    const a = Math.random() * 6.283, d = r * Math.sqrt(Math.random()) * 1.2;
+    kit.sparks.emit(rand(0, 0.5), rand(0.9, 2), p.x + Math.cos(a) * d, rand(1.2, 2.8), p.z + Math.sin(a) * d, rand(-0.2, 0.2), rand(-1.4, -0.6), rand(-0.2, 0.2),
+      RIME, mote, rand(0.05, 0.11), 0.6, 0);
+  }
+  for (let i = kit.count(5); i > 0; i--) {
+    kit.puffs.emit(rand(0, 0.3), rand(1.4, 2.4), p.x + rand(-r, r) * 0.7, 0.8, p.z + rand(-r, r) * 0.4, rand(-0.4, 0.4), -0.1, rand(-0.4, 0.4), RIME, 0, r * 0.2, r * 0.5, 0.28, 1.5);
+  }
+}
+
+/** Your ship has it as it brushes past. */
+export function scooped(kit: Kit, p: THREE.Vector3): void {
+  sprayOut(kit, p, 14, CYAN, 4.5, 0.05, 0.5);
+  kit.ring({ style: MARK.ring, at: p, from: 1.7, to: 0.5, life: 0.28, color: CYAN, alpha: 1.1, flat: false, p: 0.06, pull: 1.5 });
+}
+
+/** You planted it, and it caught. */
+export function lit(kit: Kit, p: THREE.Vector3): void {
+  sprayOut(kit, p, 26, SPARK, 6, 0.06, 0.7, streak, 0, 4);
+  kit.ring({ style: MARK.star, at: p, from: 2, to: 0.7, life: 0.3, color: RED, alpha: 1.4, flat: false, pull: 2 });
+  kit.ring({ style: MARK.ring, at: p, from: 0.5, to: 1.9, life: 0.5, color: RED, alpha: 1, flat: false, p: 0.05, pull: 1.5 });
+}
+
 /** The update takes a ship: white squares crawl over the hull. */
 export function infected(kit: Kit, p: THREE.Vector3, r: number): void {
   p.y = 0.3;
@@ -233,8 +273,9 @@ export function scorch(kit: Kit, p: THREE.Vector3, nose: THREE.Vector3, r: numbe
 /** A sunlit plume and a white ring where something arrives. */
 export function arrive(kit: Kit, p: THREE.Vector3, r: number): void {
   p.y = 0.1;
-  kit.ring({ style: MARK.ring, at: p, from: r * 2.4, to: r * 1.1, life: 0.6, color: BONE, alpha: 0.9, p: 0.06 });
-  sprayOut(kit, p, 14, BONE, 5, 0.05, 0.6);
+  kit.ring({ style: MARK.shock, at: p, from: r * 0.5, to: r * 2.1, life: 0.6, color: BONE, alpha: 0.7, ages: true });
+  kit.ring({ style: MARK.star, at: p, from: r * 1.7, to: r * 0.6, life: 0.28, color: WHITE, alpha: 1.1, flat: false, pull: r + 1 });
+  sprayOut(kit, p, 26, BONE, 6, 0.055, 0.7);
 }
 
 /** Your own hull took it. */

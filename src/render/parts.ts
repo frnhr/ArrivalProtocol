@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import type { FileKind } from '../sim/types';
-import { ANIM, FACTION, INK, Kit, Pool, ROLE, flameGeometry, flameMaterial, machineMaterial, type P2 } from './materials';
+import { ANIM, FACTION, INK, Kit, Pool, ROLE, flameGeometry, flameMaterial, machineMaterial, type P2, type Work } from './materials';
 
 // The files as machines. Each is about 1 unit long (x), 1.5 wide (z) and stands on y = 0, its business end toward +x.
 // From the fixed camera a machine is some 30 pixels, so every one is a single bold idea with a little detail on it.
@@ -313,7 +313,7 @@ const RECIPES: Record<FileKind, Recipe> = {
   },
 };
 
-export function partGeometry(kind: FileKind): THREE.BufferGeometry {
+export function partGeometry(kind: FileKind): Work<THREE.BufferGeometry> {
   return RECIPES[kind](new Kit()).build({ chunks: 9, reach: 0.5, floor: true, maxEdge: 0.6 });
 }
 

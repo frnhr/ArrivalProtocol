@@ -1,11 +1,12 @@
 import * as THREE from 'three';
-import { BEAT, FILES, WEAPONS } from '../sim/files';
+import { BEAT, FILES, HULLS, WEAPONS } from '../sim/files';
 import { bodyById, bubbleUp, has, isShip, isWhite, rams } from '../sim/step';
-import type { Body, Event, FileInst, FileKind, HullKind, State } from '../sim/types';
+import type { Body, BodySeed, Event, FileInst, FileKind, HullKind, State } from '../sim/types';
 import type { Frame } from '../game/contracts';
+import { CLAW_FLIGHT, HERALD, SCOOP_FLIGHT } from './fx/timing';
 import {
-  ANIM, BURNING, FACTION, INK, Kit, Pool, ROLE, bubbleGeometry, bubbleMaterial, flameGeometry, flameMaterial, light, machineMaterial, shadeMaterial,
-  type Coat, type Faction,
+  ANIM, BURNING, FACTION, INK, Kit, Pool, ROLE, bubbleGeometry, bubbleMaterial, flameGeometry, flameMaterial, ghostMaterial, light, machineMaterial, precompile, shadeMaterial,
+  type Coat, type Faction, type Work,
 } from './materials';
 import { FLAMES, PART_MIDDLE, SPIN, partGeometry, standalone } from './parts';
 import type { HullLayer, RenderCtx } from './types';
@@ -17,7 +18,7 @@ const TAU = Math.PI * 2;
 
 // ---------------------------------------------------------------- the ships
 
-interface HullSpec {
+export interface HullSpec {
   nose: number; stern: number;     // the stretch of deck the files stand on
   deck: number;                    // its height
   part: number;                    // the biggest a machine may be drawn
@@ -58,7 +59,7 @@ function wing(k: Kit, x0: number, x1: number, z0: number, t0: number, t1: number
   both((s) => { k.at(0, y, s * z0, s * (Math.PI / 2 - lean), 0, 0).slab([[x0, 0], [x1, 0], [t1, z1 - z0], [t0, z1 - z0]], thick); });
 }
 
-const SPECS: Record<HullKind, HullSpec> = {
+export const SPECS: Record<HullKind, HullSpec> = {
   // Yours. A harbour tug: fat, rounded, fendered in old tyres, a wheelhouse with too many windows and two proud funnels.
   tug: {
     nose: 2.05, stern: -1.95, deck: 0.42, part: 1.0, half: 1.7, bow: 2.9, tail: -2.75, sockets: true, chunks: 20,
@@ -481,8 +482,140 @@ const SPECS: Record<HullKind, HullSpec> = {
   },
 };
 
+// Ships of one hull that do different things. Each wears one big thing nobody else has, so a board of three discs reads as
+// three ships before any folder is opened. `sign` is the file that made the name, for pictures that only know the files.
+interface Insignia { hull: HullKind; sign: readonly FileKind[]; build(k: Kit): Kit }
+const INSIGNIA: Record<string, Insignia> = {
+  // Two locking bars across the ring, clamped shut at both ends.
+  VAULT: { hull: 'warden', sign: ['lock'], build(k) {
+    both((s) => {
+      k.coat(...SLATE).at(0, 0.62, s * 1.62).box(6.5, 0.34, 0.46, 0.08);
+      k.coat(...RUST);
+      for (const x of [-2.1, 0, 2.1]) k.at(x, 0.62, s * 1.62).box(0.34, 0.44, 0.58, 0.06);
+      for (const x of [-3.15, 3.15]) k.coat(...BRICK).at(x, 0.5, s * 1.62).box(0.62, 0.8, 0.84, 0.12);
+      k.coat(INK.steel); for (const x of [-3.15, 3.15]) k.at(x, 0.9, s * 1.62).drum(0.2, 0.12, 10);
+    });
+    return k;
+  } },
+  // A print gantry: rails down both sides, an arch over the spine and a hot nozzle hanging from it.
+  PRINTER: { hull: 'warden', sign: ['forge'], build(k) {
+    both((s) => {
+      k.coat(...GRAPHITE).at(-0.2, 0.36, s * 2.42).box(5.0, 0.24, 0.3, 0.05);
+      k.coat(...RUST).at(-0.7, 1.16, s * 2.42).box(0.52, 1.7, 0.36, 0.08);
+      k.coat(...BONE).at(-0.7, 0.55, s * 2.42).box(0.9, 0.34, 0.5, 0.08);
+    });
+    k.coat(...RUST).at(-0.7, 2.06, 0).box(0.42, 0.34, 5.3, 0.08);
+    k.coat(...BONE).at(-0.7, 2.06, 1.35).box(0.66, 0.56, 0.8, 0.08);
+    k.coat(INK.steel).at(-0.7, 1.5, 1.35).drum(0.12, 0.4, 10, 0.2, 0.02);
+    k.coat(INK.molten, ROLE.glow).at(-0.7, 1.44, 1.35).ball(0.11, 8);
+    k.coat(INK.white, ROLE.tint).at(-0.47, 2.06, -0.6).box(0.03, 0.1, 2.6, 0);
+    return k;
+  } },
+  // Three necks and three heads.
+  HYDRA: { hull: 'warden', sign: ['fan'], build(k) {
+    for (const a of [-0.62, 0, 0.62]) {
+      const [c, d] = [Math.cos(a), Math.sin(a)], out = (r: number, y: number): [number, number, number] => [c * r, y, d * r];
+      k.coat(...GRAPHITE).at(0, 0, 0).pipe([out(2.3, 0.0), out(2.95, 0.34), out(3.6, 0.34), out(4.1, 0.1)], 0.21, 8);
+      k.coat(...RUST);
+      for (const r of [2.75, 3.3]) k.at(...out(r, r < 3 ? 0.26 : 0.37), 0, -a, 0).box(0.16, 0.56, 0.56, 0.1);
+      k.coat(...BONE).at(...out(4.35, 0.08), 0, -a, -0.12).slab([[-0.42, -0.26], [0.32, -0.2], [0.85, 0.02], [0.24, 0.28], [-0.42, 0.24]], 0.6);
+      k.coat(INK.white, ROLE.charge).at(...out(4.72, 0.24), 0, -a, -0.4).box(0.3, 0.06, 0.3, 0);
+    }
+    return k;
+  } },
+  // It drags a chain: whatever hits it, lands on somebody else.
+  VOODOO: { hull: 'warden', sign: ['link'], build(k) {
+    k.coat(...GRAPHITE).at(-2.75, 0.2, 0).box(0.6, 0.6, 1.1, 0.1);
+    for (let i = 0; i < 6; i++) {
+      const x = -3.3 - i * 0.56, sway = Math.sin(i * 1.1) * 0.34, y = 0.12 - i * 0.05;
+      k.coat(...(i % 2 ? SLATE : BONE)).at(x, y, sway, i % 2 ? 1.35 : 0.2, Math.cos(i * 1.1) * -0.5, 0)
+        .pipe(Array.from({ length: 12 }, (_, j): [number, number, number] => { const a = (j / 12) * TAU; return [Math.cos(a) * 0.44, 0, Math.sin(a) * 0.27]; }), 0.11, 7, true);
+    }
+    // At the end of it, a pin.
+    k.coat(...RUST).at(-6.75, -0.2, -0.2).ball(0.36, 12);
+    return k.coat(INK.steel).at(-7.0, -0.2, -0.2, 0, 0.1, Math.PI / 2).drum(0.09, 0.95, 8, 0.01, 0);
+  } },
+  // A second pair of blades beside the lance.
+  TWIN: { hull: 'lancer', sign: ['gun', 'gun'], build(k) {
+    both((s) => {
+      k.coat(...GRAPHITE).at(1.2, 0.02, s * 1.32, 0, s * 0.16, 0).box(1.5, 0.34, 0.3, 0.07);
+      k.coat(...RUST).at(2.0, 0.0, s * 1.55, Math.PI / 4, 0, -Math.PI / 2).lathe([[0.27, -0.1], [0.27, 0.1]], 4);
+      k.coat(INK.steel, ROLE.paint).at(2.75, 0.0, s * 1.55, Math.PI / 4, 0, -Math.PI / 2).lathe([[0, -1.0], [0.23, -0.85], [0.19, 0.2], [0, 1.15]], 4);
+    });
+    return k;
+  } },
+  // Two accelerator rails far out past the nose, held together by hoops.
+  RAILER: { hull: 'lancer', sign: ['rail'], build(k) {
+    both((s) => {
+      k.coat(...BONE).at(3.9, 0.08, s * 0.62).box(4.6, 0.26, 0.17, 0.05);
+      k.coat(INK.white, ROLE.charge).at(4.0, 0.1, s * 0.51).box(4.2, 0.08, 0.05, 0);
+      k.coat(INK.steel).at(6.2, 0.08, s * 0.58, 0, s * 0.3, 0).box(0.42, 0.2, 0.14, 0.04);
+    });
+    for (const x of [2.5, 3.6, 4.7]) k.coat(...RUST).at(x, 0.08, 0, 0, 0, Math.PI / 2).ring(0.74, 0.13, 14, 6);
+    return k;
+  } },
+  // A revolver of six barrels round the lance, always turning.
+  GATLING: { hull: 'lancer', sign: ['clock'], build(k) {
+    k.moving(ANIM.spinX, 0, 0, 0);
+    for (let i = 0; i < 6; i++) {
+      const a = (i / 6) * TAU;
+      k.coat(INK.steel, ROLE.paint).at(2.3, Math.cos(a) * 0.62, Math.sin(a) * 0.62, 0, 0, -Math.PI / 2).drum(0.17, 2.1, 8, 0.17, 0.03);
+      k.coat(0x0b0e12).at(4.41, Math.cos(a) * 0.62, Math.sin(a) * 0.62, 0, 0, -Math.PI / 2).lathe([[0.1, 0], [0, 0.01]], 8);
+    }
+    for (const x of [2.55, 3.95]) k.coat(...RUST).at(x, 0, 0, 0, 0, Math.PI / 2).ring(0.66, 0.2, 18, 6);
+    return k.moving(ANIM.none);
+  } },
+  // A racing spoiler, on a brick.
+  HASTY: { hull: 'barge', sign: ['clock'], build(k) {
+    both((s) => {
+      k.coat(...GRAPHITE).at(-2.95, 1.25, s * 1.25, 0, 0, 0.35).box(0.34, 1.5, 0.2, 0.05);
+      k.coat(...RUST).at(-3.3, 1.95, s * 2.25).slab([[-0.62, -0.42], [0.62, -0.18], [0.4, 0.42], [-0.72, 0.5]], 0.18);
+    });
+    k.coat(...BONE).at(-3.3, 1.98, 0, 0, 0, 0.12).box(1.0, 0.16, 4.5, 0.04);
+    k.coat(...RUST).at(-3.02, 2.1, 0, 0, 0, 0.12).box(0.24, 0.05, 4.2, 0);
+    return k.coat(INK.white, ROLE.tint).at(-3.82, 1.94, 0).box(0.04, 0.1, 4.2, 0);
+  } },
+  // A broadside.
+  ARSENAL: { hull: 'liner', sign: ['gun', 'gun', 'gun'], build(k) {
+    both((s) => {
+      for (let i = 0; i < 4; i++) {
+        const x = -2.3 + i * 1.35;
+        k.coat(...RUST).at(x, 0.12, s * 1.78).drum(0.42, 0.34, 10, 0.34);
+        k.coat(INK.steel, ROLE.paint).at(x + 0.1, 0.32, s * 1.95, s * 1.42, s * -0.42, 0)
+          .lathe([[0.14, 0], [0.14, 0.95], [0.23, 1.0], [0.23, 1.3], [0.1, 1.3], [0, 1.1]], 8);
+      }
+    });
+    return k;
+  } },
+  // Tail feathers, fanned.
+  MAGPIE: { hull: 'needle', sign: ['hook'], build(k) {
+    for (let i = 0; i < 5; i++) {
+      const a = (i - 2) * 0.34, long = 2.5 - Math.abs(i - 2) * 0.32;
+      k.coat(...(i % 2 ? BONE : GRAPHITE)).at(-2.1, 0.12 + (i % 2) * 0.09, 0, -Math.PI / 2, a, 0)
+        .slab([[-long, -0.26], [-long + 0.36, -0.36], [0, -0.12], [0, 0.12], [-long + 0.36, 0.36], [-long, 0.26]], 0.09);
+    }
+    return k.coat(...RUST).at(-2.15, 0.16, 0).drum(0.36, 0.2, 12);
+  } },
+  // A plough for a face.
+  RAMMER: { hull: 'needle', sign: ['engine'], build(k) {
+    k.coat(...RUST).at(3.35, -0.02, 0, -Math.PI / 2, 0, 0).slab([[-0.75, -1.45], [-0.1, -1.05], [1.15, 0], [-0.1, 1.05], [-0.75, 1.45], [-0.35, 0]], 0.62);
+    k.coat(...BONE).at(3.5, 0.33, 0, -Math.PI / 2, 0, 0).slab([[-0.35, -0.95], [0.92, 0], [-0.35, 0.95], [0.1, 0]], 0.1);
+    both((s) => { k.coat(...GRAPHITE).at(2.3, -0.02, s * 0.62, 0, s * -0.25, 0).box(1.3, 0.3, 0.26, 0.06); });
+    return k;
+  } },
+};
+const wears = (name: string, hull: HullKind): string | null => (INSIGNIA[name]?.hull === hull ? `mark:${name}` : null);
+
+/** The same, worked out from a folder: a picture is asked for by hull and files, not by name. */
+export function markFor(hull: HullKind, files: readonly FileKind[]): string | null {
+  for (const [name, m] of Object.entries(INSIGNIA)) {
+    if (m.hull === hull && m.sign.every((k) => files.filter((f) => f === k).length >= m.sign.filter((o) => o === k).length)) return `mark:${name}`;
+  }
+  return null;
+}
+
 /** The bracket a machine stands in, and what is left when it is gone. Unit-sized; drawn at the slot's scale. */
-function socketGeometry(): THREE.BufferGeometry {
+function socketGeometry(): Work<THREE.BufferGeometry> {
   const k = new Kit();
   k.coat(INK.graphite).at(0, 0.03, 0.62).box(0.92, 0.08, 0.10, 0.02).at(0, 0.03, -0.62).box(0.92, 0.08, 0.10, 0.02);
   k.at(0.43, 0.03, 0).box(0.08, 0.08, 1.2, 0.02).at(-0.43, 0.03, 0).box(0.08, 0.08, 1.2, 0.02);
@@ -493,11 +626,59 @@ function socketGeometry(): THREE.BufferGeometry {
   return k.build({ chunks: 1, reach: 0.3 });
 }
 
-function hullGeometry(kind: HullKind): THREE.BufferGeometry {
+function hullGeometry(kind: HullKind): Work<THREE.BufferGeometry> {
   const spec = SPECS[kind];
   return spec.build(new Kit()).build({ chunks: spec.chunks, reach: isStone(kind) ? 0.8 : 0.9, maxEdge: 0.8 });
 }
 const isStone = (kind: HullKind): boolean => kind === 'rock' || kind === 'moon';
+
+/**
+ * Every model once, shared by all who draw ships. Baking them all takes over a second, so it can be done in slices: a
+ * model that is half built when somebody needs it is finished on the spot.
+ */
+class Models {
+  private readonly recipes = new Map<string, () => Work<THREE.BufferGeometry>>([
+    ['socket', socketGeometry],
+    ...(Object.keys(FILES) as FileKind[]).map((k) => [k, () => partGeometry(k)] as const),
+    ...(Object.keys(SPECS) as HullKind[]).map((k) => [`hull:${k}`, () => hullGeometry(k)] as const),
+    ...Object.entries(INSIGNIA).map(([name, m]) => [`mark:${name}`, () => m.build(new Kit()).build({ chunks: 8, reach: 0.6, maxEdge: 0.8 })] as const),
+  ]);
+  private readonly done = new Map<string, THREE.BufferGeometry>();
+  private readonly begun = new Map<string, Work<THREE.BufferGeometry>>();
+  /** In the order they are needed: the title and the first battle, then the common ships, then the bosses. */
+  readonly order: readonly string[];
+
+  constructor() {
+    const first = ['socket', 'hull:tug', 'hull:lancer', 'plate', 'gun', 'engine', 'you', 'update', 'bomb', 'hull:missile', 'hull:rock', 'clock', 'hull:loose'];
+    const last = ['hull:station', 'hull:carrier', 'hull:foundry', 'hull:server'];
+    this.order = [...first, ...[...this.recipes.keys()].filter((k) => !first.includes(k) && !last.includes(k)), ...last];
+  }
+
+  get(name: string): THREE.BufferGeometry {
+    while (!this.work(name, Infinity)) { /* runs to the end in one go */ }
+    return this.done.get(name)!;
+  }
+
+  /** Work on one model until `until` (performance.now). True when it is there. */
+  work(name: string, until: number): boolean {
+    if (this.done.has(name)) return true;
+    let job = this.begun.get(name);
+    if (!job) {
+      const recipe = this.recipes.get(name);
+      if (!recipe) throw new Error(`no model ${name}`);
+      this.begun.set(name, job = recipe());
+    }
+    do {
+      const step = job.next();
+      if (!step.done) continue;
+      this.done.set(name, step.value);
+      this.begun.delete(name);
+      return true;
+    } while (performance.now() < until);
+    return false;
+  }
+}
+export const models = new Models();
 
 // ---------------------------------------------------------------- views: what is on screen, eased toward the State
 
@@ -505,7 +686,7 @@ interface PartView {
   file: FileInst;
   seed: number;
   x: number; size: number;         // where it stands on the deck, easing toward its slot
-  since: number;                   // seconds since it was slammed in
+  since: number;                   // seconds since it was slammed in; below 0 it is still on its way here
   lastT: number;                   // to notice that it just acted
   recoil: number; spin: number; heat: number; hover: number; flash: number;
 }
@@ -515,6 +696,7 @@ interface BodyView {
   id: number;
   kind: HullKind;
   spec: HullSpec;
+  mark: string | null;                     // the model of its insignia
   seed: number;
   body: Body;
   parts: PartView[];
@@ -535,10 +717,11 @@ interface BodyView {
   matrix: THREE.Matrix4;
 }
 /** A thing that is gone, flying apart. */
-interface Wreckage { model: string; matrix: THREE.Matrix4; age: number; life: number; throw: number; seed: number; spin: number; wipe: THREE.Vector4 }
+interface Wreckage { model: string; matrix: THREE.Matrix4; age: number; life: number; throw: number; seed: number; spin: number; wipe: THREE.Vector4; lamps: number }
 
 const SLAM = 0.10;                 // seconds a machine takes to come down on its socket
 const NOWHERE = 99;                // a wipe front no hull reaches
+const LAMPS_OUT = 2.8;             // seconds until the last window of a wreck is dark
 const ease = (rate: number, dt: number): number => 1 - Math.exp(-rate * dt);
 const clamp01 = (v: number): number => Math.max(0, Math.min(1, v));
 const nearestTurn = (a: number): number => Math.atan2(Math.sin(a), Math.cos(a));
@@ -555,7 +738,7 @@ function factionOf(s: State, b: Body): Faction {
 }
 
 /** Fill `x` and `size` with the row of slots, nose first: full ones share the deck, free ones squeeze up behind them. */
-function layout(spec: HullSpec, slots: number, full: number, x: number[], size: number[]): void {
+export function layout(spec: HullSpec, slots: number, full: number, x: number[], size: number[]): void {
   const free = Math.max(0, slots - full), length = spec.nose - spec.stern;
   const showFree = spec.sockets ? free : 0;
   const pitch = Math.min(spec.part * 1.0, length / Math.max(1, full + showFree * 0.55));
@@ -575,24 +758,16 @@ export function createHulls(ctx: RenderCtx): HullLayer {
   group.name = 'hulls';
   const machine = machineMaterial(), flameMat = flameMaterial(), bubbleMat = bubbleMaterial(), shadeMat = shadeMaterial();
 
-  // ---- models, built when first needed and one a frame before that
-  const models = new Map<string, THREE.BufferGeometry>(), pools = new Map<string, Pool>();
-  const builders: [string, () => THREE.BufferGeometry][] = [
-    ['socket', socketGeometry],
-    ...(Object.keys(FILES) as FileKind[]).map((k): [string, () => THREE.BufferGeometry] => [k, () => partGeometry(k)]),
-    ...(Object.keys(SPECS) as HullKind[]).map((k): [string, () => THREE.BufferGeometry] => [`hull:${k}`, () => hullGeometry(k)]),
-  ];
-  const recipes = new Map(builders);
-  const model = (name: string): THREE.BufferGeometry => {
-    let g = models.get(name);
-    if (!g) { g = recipes.get(name)!(); models.set(name, g); }
-    return g;
-  };
-  const pool = (name: string): Pool => {
-    let p = pools.get(name);
+  // Wreckage shows its insides, a ship that is whole must not: along every silhouette the far side would peek through.
+  const looks = { ship: machine, wreck: machineMaterial(THREE.DoubleSide), ghost: ghostMaterial() };
+  const pools = new Map<string, Pool>();
+  const pool = (name: string, look: keyof typeof looks = 'ship'): Pool => {
+    const key = look === 'ship' ? name : `${look} ${name}`;
+    let p = pools.get(key);
     if (!p) {
-      p = new Pool(model(name), machine, name === 'socket' ? 320 : name.startsWith('hull:') ? 48 : 160);
-      pools.set(name, p);
+      p = new Pool(models.get(name), looks[look], name === 'socket' ? 320 : look === 'ghost' || name.includes(':') ? 48 : 160);
+      if (look === 'ghost') p.mesh.renderOrder = 4;
+      pools.set(key, p);
       group.add(p.mesh);
     }
     return p;
@@ -605,6 +780,7 @@ export function createHulls(ctx: RenderCtx): HullLayer {
   // ---- views
   const views = new Map<number, BodyView>();
   let falling: BodyView[] = [], wreckage: Wreckage[] = [];
+  const late = new Map<number, number>();          // files on their way to a new hull: seconds until they land there
   let warmed = 0;
   let clock = 0;                                   // Frame.time, for the drawing helpers
 
@@ -627,14 +803,14 @@ export function createHulls(ctx: RenderCtx): HullLayer {
   function addPart(v: BodyView, file: FileInst, index: number, settled: boolean): PartView {
     const free = v.spec.stern;
     return {
-      file, seed: seedOf(file.id), x: v.slotX[index] ?? free, size: v.slotSize[index] ?? v.spec.part, since: settled ? Infinity : 0,
+      file, seed: seedOf(file.id), x: v.slotX[index] ?? free, size: v.slotSize[index] ?? v.spec.part, since: settled ? Infinity : -(late.get(file.id) ?? 0),
       lastT: file.t, recoil: 0, spin: seedOf(file.id) * TAU, heat: 0, hover: 0, flash: 0,
     };
   }
   function addView(s: State, b: Body, settled: boolean): BodyView {
     const spec = SPECS[b.hull], faction = factionOf(s, b);
     const v: BodyView = {
-      id: b.id, kind: b.hull, spec, seed: seedOf(b.id), body: b, parts: [], slotX: [], slotSize: [], scars: [], hold: 0,
+      id: b.id, kind: b.hull, spec, mark: wears(b.name, b.hull), seed: seedOf(b.id), body: b, parts: [], slotX: [], slotSize: [], scars: [], hold: 0,
       fromX: b.x, fromZ: b.z, at: new THREE.Vector3(b.x, 0, b.z), speed: new THREE.Vector2(), yaw: 0, roll: 0, pitch: 0,
       knock: new THREE.Vector3(), knockSpeed: new THREE.Vector3(), was: faction, now: faction, front: NOWHERE,
       flash: 0, heat: 0, sear: 0, frost: 0, hover: 0, popped: Infinity, age: settled ? Infinity : 0,
@@ -668,6 +844,7 @@ export function createHulls(ctx: RenderCtx): HullLayer {
       const faction = factionOf(s, b);
       if (faction !== v.now) { v.was = v.now; v.now = faction; v.front = v.spec.bow + 0.4; }
     }
+    late.clear();
     if (views.size > s.bodies.length) for (const id of views.keys()) if (!bodyById(s, id)) views.delete(id);
   }
 
@@ -732,6 +909,9 @@ export function createHulls(ctx: RenderCtx): HullLayer {
   const act = new THREE.Vector4(), fx = new THREE.Vector4(), wipe = new THREE.Vector4(), more = new THREE.Vector4(), flame = new THREE.Vector4(), bubble = new THREE.Vector4(), shade = new THREE.Vector4();
   const local = new THREE.Matrix4(), world = new THREE.Matrix4(), tilt = new THREE.Matrix4();
 
+  /** How many of its windows are lit. */
+  const lampsOf = (b: Body, yours: boolean): number => (b.crew > 0 ? Math.min(0.86, 0.5 + b.crew / 1200) : yours ? 0.6 : 0);
+
   function drawBody(v: BodyView, s: State, f: Frame): void {
     const { spec, body: b } = v, dt = f.dt;
     pose(v, f.time);
@@ -740,7 +920,7 @@ export function createHulls(ctx: RenderCtx): HullLayer {
       v.front -= dt * (length + 1) / (isShip(b) ? 0.9 : 0.35);
       if (v.front < spec.tail - 0.4) { v.front = NOWHERE; v.was = v.now; }
     }
-    const share = b.crew > 0 ? Math.min(0.86, 0.5 + b.crew / 1200) : b.id === s.youBody ? 0.6 : 0;
+    const share = lampsOf(b, b.id === s.youBody) * (1 - clamp01(v.falling / 1.5));
     const sinking = b.ttl !== null && b.ttl <= 3 * BEAT ? 1 - b.ttl / (3 * BEAT) : 0;
     v.flash *= Math.exp(-dt * 13); v.sear *= Math.exp(-dt * 1.6);
     v.heat = sinking * 0.75 + v.sear + (v.falling > 0 ? 0.35 : 0);
@@ -766,6 +946,7 @@ export function createHulls(ctx: RenderCtx): HullLayer {
       const slot = v.hold > 0 ? nearestSlot(v, p) : i;
       p.x += (v.slotX[slot]! - p.x) * ease(13, dt); p.size += (Math.min(spec.part, v.slotSize[slot]!) - p.size) * ease(13, dt);
       p.since += dt;
+      if (p.since < 0) continue;                           // still in the air: fx carries it
       const fast = i > 0 && v.parts[i - 1]!.file.kind === 'clock' ? 2 : 1;
       const weapon = WEAPONS.has(file.kind);
       if (weapon && file.t > p.lastT + BEAT / 2 && p.since > 0.2) { p.recoil = 1; if (file.kind !== 'hook') kick(v, -Math.cos(v.yaw) * 2.4, 0, Math.sin(v.yaw) * 2.4); }
@@ -774,8 +955,13 @@ export function createHulls(ctx: RenderCtx): HullLayer {
       const left = file.kind === 'shield' ? b.bubbleDown : file.t, full = (def.period ?? 0) * BEAT;
       const ticks = Math.max(0, left - (b.asleep || left <= 0 ? 0 : running * fast));
       const progress = full ? clamp01(1 - ticks / full) : 1;
-      const charge = weapon && armed ? clamp01(1 - ticks / (BEAT * fast)) : 0;
+      let charge = weapon && armed ? clamp01(1 - ticks / (BEAT * fast)) : 0;
       loudest = Math.max(loudest, charge);
+      if (file.kind === 'bomb' && file.t > 0) {
+        // A lit fuse: it blinks a little faster with every beat that is gone. `spin` is its phase, a bomb does not turn.
+        p.spin += dt * Math.PI * (ctx.reducedMotion ? 1.5 : Math.min(9, 2 + 12 / (0.6 + ticks / BEAT)));
+        charge = 0.12 + 0.88 * Math.max(0, Math.sin(p.spin)) ** 2;
+      }
       const doomed = f.preview?.ok === true && f.preview.burns.has(file.id);
       p.heat += ((doomed ? 0.62 + 0.22 * Math.sin(f.time * 7) : 0) - p.heat) * ease(10, dt);
       p.hover += ((f.hoverFile === file.id ? 1 : 0) - p.hover) * ease(18, dt);
@@ -832,6 +1018,7 @@ export function createHulls(ctx: RenderCtx): HullLayer {
     fx.set(v.flash, v.heat, v.hover, v.frost);
     wipe.set(v.front, v.was, v.now, share);
     pool(`hull:${b.hull}`).push(v.matrix, act, fx, wipe, more.set(0, 0, v.seed, 0));
+    if (v.mark) pool(v.mark).push(v.matrix, act, fx, wipe, more);
 
     local.makeScale(length * 0.62, 1, spec.half * 1.35).setPosition((spec.bow + spec.tail) / 2, 0, 0);
     world.multiplyMatrices(v.matrix, local);
@@ -871,13 +1058,40 @@ export function createHulls(ctx: RenderCtx): HullLayer {
     if (formed > 0.02) { bubble.set(v.now, Math.min(formed, bubbleUp(b) ? 1 : 0.97), 0, v.hover); bubbles.push(skin(1 + 0.02 * Math.sin(v.seed * 9 + clock * 1.7)), bubble); }
   }
 
+  /** A wave that is nearly here: its ships as white light where they will stand, clearer with every beat. */
+  function drawHeralds(s: State, f: Frame): void {
+    for (const wave of s.waves) {
+      const left = wave.at - s.tick - (s.act ? f.alpha : 0);
+      if (left > HERALD || s.over) continue;
+      const clear = 0.3 + 0.7 * (1 - Math.max(0, left) / HERALD);
+      for (const seed of wave.bodies) if (!isStone(seed.hull)) drawHerald(s, seed, clear, f.time);
+    }
+  }
+  function drawHerald(s: State, seed: BodySeed, clear: number, time: number): void {
+    const spec = SPECS[seed.hull], you = bodyById(s, s.youBody), white = seed.files.includes('update');
+    const yaw = you ? Math.atan2(-(you.z - seed.z), you.x - seed.x) : Math.PI;
+    tilt.makeRotationY(yaw).setPosition(seed.x, 0, seed.z);
+    act.set(0, time * 0.35, 0, 1); fx.set(clear, 0, 0, 0); more.set(0, 0, 0.5, 0);
+    wipe.set(NOWHERE, FACTION.white, white || !HULLS[seed.hull].ship ? FACTION.white : FACTION.neutral, 1);
+    pool(`hull:${seed.hull}`, 'ghost').push(tilt, act, fx, wipe, more);
+    const mark = wears(seed.name ?? '', seed.hull);
+    if (mark) pool(mark, 'ghost').push(tilt, act, fx, wipe, more);
+    layout(spec, HULLS[seed.hull].slots, seed.files.length, wantX, wantSize);
+    for (let i = 0; i < seed.files.length; i++) {
+      const size = Math.min(spec.part, wantSize[i]!);
+      local.makeScale(size, size, size).setPosition(wantX[i]!, spec.deck, 0);
+      pool(seed.files[i]!, 'ghost').push(world.multiplyMatrices(tilt, local), act, fx, wipe, more);
+    }
+  }
+
   function drawWreckage(dt: number): void {
     for (const w of wreckage) {
       w.age += dt;
+      w.wipe.w = w.lamps * (1 - clamp01((w.age - 0.2) / LAMPS_OUT));
       act.set(0, w.spin, w.throw, w.life);
       fx.set(Math.max(0, 0.9 - w.age * 10), 0.7 * Math.exp(-w.age * 5), 0, 0);
       more.set(Math.max(0.001, w.age), Math.min(0.9, 0.2 + w.age * 1.2), w.seed, Math.exp(-w.age * 1.5));
-      pool(w.model).push(w.matrix, act, fx, w.wipe, more);
+      pool(w.model, 'wreck').push(w.matrix, act, fx, w.wipe, more);
     }
     if (wreckage.some((w) => w.age > w.life)) wreckage = wreckage.filter((w) => w.age <= w.life);
   }
@@ -885,7 +1099,7 @@ export function createHulls(ctx: RenderCtx): HullLayer {
     local.makeScale(p.size, p.size, p.size).setPosition(p.x, v.spec.deck, 0);
     wreckage.push({
       model: p.file.kind, matrix: new THREE.Matrix4().multiplyMatrices(v.matrix, local), age: 0, life, throw: force, seed: p.seed, spin: p.spin,
-      wipe: new THREE.Vector4(NOWHERE, v.now, v.now, 0),
+      wipe: new THREE.Vector4(NOWHERE, v.now, v.now, 0), lamps: 0,
     });
   }
 
@@ -902,6 +1116,7 @@ export function createHulls(ctx: RenderCtx): HullLayer {
         if (e.k === 'burn') { breakPart(v, p, 2.4, 2.6); kick(v, 0, -1.6, 0); }
         else if (e.k === 'eaten') { breakPart(v, p, 0.9, 0.7); for (const q of v.parts) if (q.file.kind === 'update') q.flash = 0.8; }
         else kick(v, 0, 3.2, 0);                               // the deck springs up as the machine tears free
+        if (e.k === 'steal') late.set(e.file, e.scoop ? SCOOP_FLIGHT : CLAW_FLIGHT);
         return;
       }
       case 'mount': case 'forged': { const v = views.get(e.k === 'mount' ? e.to : e.body); if (v) kick(v, 0, -3.4, 0); return; }
@@ -932,9 +1147,9 @@ export function createHulls(ctx: RenderCtx): HullLayer {
         const v = views.get(e.body);
         if (!v) return;
         for (const p of v.parts) breakPart(v, p, 3, 3);
-        wreckage.push({
-          model: `hull:${v.kind}`, matrix: v.matrix.clone(), age: 0, life: v.kind === 'missile' || v.kind === 'loose' ? 2 : 6.2, throw: isShip(v.body) ? 2.6 : 2.0,
-          seed: v.seed, spin: 0, wipe: new THREE.Vector4(NOWHERE, v.now, v.now, 0),
+        for (const model of v.mark ? [`hull:${v.kind}`, v.mark] : [`hull:${v.kind}`]) wreckage.push({
+          model, matrix: v.matrix.clone(), age: 0, life: v.kind === 'missile' || v.kind === 'loose' ? 2 : 6.2, throw: isShip(v.body) ? 2.6 : 2.0,
+          seed: v.seed, spin: 0, wipe: new THREE.Vector4(NOWHERE, v.now, v.now, 0), lamps: lampsOf(v.body, false),
         });
         views.delete(v.id);
         return;
@@ -969,10 +1184,25 @@ export function createHulls(ctx: RenderCtx): HullLayer {
   // ---- picking
   const inverse = new THREE.Matrix4(), ray = new THREE.Ray(), spot = new THREE.Vector3();
 
+  function warm(budgetMs: number): boolean {
+    const until = performance.now() + budgetMs, { order } = models;
+    while (warmed < order.length) {
+      const name = order[warmed]!;
+      if (!models.work(name, until)) return false;
+      pool(name);
+      if (++warmed === 3) {                              // enough to show the driver one mesh of every material
+        pool(name, 'ghost'); pool(name, 'wreck');
+        precompile(ctx.renderer, group, ctx.camera, ctx.scene);
+      }
+      if (performance.now() >= until) break;
+    }
+    return warmed >= order.length;
+  }
+
   return {
     group,
     open(s) {
-      views.clear(); falling = []; wreckage = [];
+      views.clear(); late.clear(); falling = []; wreckage = [];
       for (const b of s.bodies) addView(s, b, true);
     },
     events(list, _s, before) {
@@ -983,7 +1213,7 @@ export function createHulls(ctx: RenderCtx): HullLayer {
       const s = f.state;
       light.uTime.value = f.time; clock = f.time;
       light.uSun.value.copy(ctx.sun);
-      if (warmed < builders.length) pool(builders[warmed++]![0]);
+      if (warmed < models.order.length) warm(2);           // whatever the title had no time for
       sync(s);
       for (const p of pools.values()) p.begin();
       flames.begin(); bubbles.begin(); shades.begin();
@@ -991,6 +1221,7 @@ export function createHulls(ctx: RenderCtx): HullLayer {
       for (const v of falling) { v.falling += f.dt; drawBody(v, s, f); }
       if (falling.length && falling[0]!.falling > 1.8) falling.shift();
       drawWreckage(f.dt);
+      if (s.waves.length) drawHeralds(s, f);
       for (const p of pools.values()) p.end();
       flames.end(); bubbles.end(); shades.end();
       lookAround(s, f);
@@ -1020,17 +1251,12 @@ export function createHulls(ctx: RenderCtx): HullLayer {
       }
       return hit ?? (onHull === null ? null : { body: onHull, file: null });
     },
-    partModel: (kind) => standalone(kind, model(kind)),
-    warm(budgetMs) {
-      const until = performance.now() + budgetMs;
-      while (warmed < builders.length && performance.now() < until) pool(builders[warmed++]![0]);
-      return warmed >= builders.length;
-    },
+    partModel: (kind) => standalone(kind, models.get(kind)),
+    warm,
     dispose() {
       for (const p of pools.values()) p.dispose();
-      for (const g of models.values()) g.dispose();
       flames.dispose(); bubbles.dispose(); shades.dispose(); flameModel.dispose(); bubbleModel.dispose(); shadeModel.dispose();
-      machine.dispose(); flameMat.dispose(); bubbleMat.dispose(); shadeMat.dispose();
+      for (const m of Object.values(looks)) m.dispose(); flameMat.dispose(); bubbleMat.dispose(); shadeMat.dispose();
       group.removeFromParent();
     },
   };

@@ -13,13 +13,22 @@ const BIRTH = /* glsl */`
 class Pool extends Instances {
   private head = 0;
   private lastDeath = 0;
+  private limit = this.capacity;
   protected clock = 0;
+
+  /** How much of the pool may be in use, 0..1. Fewer slots: old particles make room for new ones sooner. */
+  set share(k: number) {
+    const limit = Math.round(this.capacity * k);
+    if (limit === this.limit) return;
+    this.limit = limit;
+    this.head %= limit;
+    this.mesh.geometry.instanceCount = Math.min(this.mesh.geometry.instanceCount, limit);
+  }
 
   protected born(delay: number, life: number): number {
     const slot = this.head;
-    this.head = (this.head + 1) % this.capacity;
-    const count = this.mesh.geometry.instanceCount;
-    if (count < this.capacity) this.mesh.geometry.instanceCount = Math.max(count, slot + 1);
+    this.head = (this.head + 1) % this.limit;
+    this.mesh.geometry.instanceCount = Math.max(this.mesh.geometry.instanceCount, slot + 1);
     this.lastDeath = Math.max(this.lastDeath, this.clock + delay + life);
     this.upload(slot, 1);
     return slot * this.stride;

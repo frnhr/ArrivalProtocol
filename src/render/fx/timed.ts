@@ -4,6 +4,7 @@ import { along, RIBBON, type Ribbons } from './ribbons';
 import type { Puffs, Sparks } from './particles';
 import { SPARK_SHAPE } from './particles';
 import { FIRE, SMOKE, SPARK } from './palette';
+import { CLAW_OUT } from './timing';
 
 // Things that happen once and are gone in a second or two: rings that grow, bolts that fly, cables that snap. They are
 // CPU records on the effects clock, drawn into the frame batches, so they hang in the air when time stops.
@@ -57,6 +58,9 @@ const p0 = new THREE.Vector3(), p1 = new THREE.Vector3(), p2 = new THREE.Vector3
 const UP = new THREE.Vector3(0, 1, 0);
 const CLAW_STEEL = new THREE.Color('#f0c878'), CABLE = new THREE.Color('#b08a5a');
 
+/** A ship that falls and a file on a hook finish their way while everything else holds its breath. */
+export const keepsMoving = (kind: StreakKind): boolean => kind === 'fall' || kind === 'claw';
+
 export class Streaks {
   private readonly live: Streak[] = [];
 
@@ -71,10 +75,10 @@ export class Streaks {
     this.live.push({ kind, birth: clock + delay, life, a: a.clone(), b: b.clone(), c, color, width, seed: Math.random(), shed: 0 });
   }
 
-  /** `now` never stops: a ship that falls keeps falling while everything else holds its breath. */
+  /** `now` never stops: see `keepsMoving`. */
   draw(clock: number, now: number): void {
     for (let i = this.live.length - 1; i >= 0; i--) {
-      const s = this.live[i]!, k = ((s.kind === 'fall' ? now : clock) - s.birth) / s.life;
+      const s = this.live[i]!, k = ((keepsMoving(s.kind) ? now : clock) - s.birth) / s.life;
       if (k >= 1) { this.live.splice(i, 1); continue; }
       if (k >= 0) this[s.kind](s, k);
     }
@@ -101,7 +105,7 @@ export class Streaks {
   }
 
   private claw(s: Streak, k: number): void {
-    const out = k < 0.22 ? k / 0.22 : 1 - ((k - 0.22) / 0.78) ** 2;
+    const out = k < CLAW_OUT ? k / CLAW_OUT : 1 - ((k - CLAW_OUT) / (1 - CLAW_OUT)) ** 2;
     const reach = Math.max(0.02, out);
     this.ribbons.curve(RIBBON.cable, s.a, s.c, s.b, 0.13, CABLE, 1, 0, 0, reach, 0, 0.8);
     along(s.a, s.c, s.b, reach, p0);
@@ -109,7 +113,7 @@ export class Streaks {
     const ahead = p2.subVectors(p0, p1).normalize();
     side.crossVectors(ahead, UP).normalize();
     // Three bent fingers, shut once it has bitten.
-    const open = k < 0.22 ? 1.05 : 0.6;
+    const open = k < CLAW_OUT ? 1.05 : 0.6;
     for (let f = -1; f <= 1; f++) {
       const elbow = fingerElbow.copy(p0).addScaledVector(side, f * open).addScaledVector(ahead, 0.55);
       if (f === 0) elbow.y += open;

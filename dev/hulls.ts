@@ -8,10 +8,11 @@ import { bodyById, cloneState, newState, start, tick } from '../src/sim/step';
 import type { Action, BodySeed, FileKind, State } from '../src/sim/types';
 import type { Frame } from '../src/game/contracts';
 import { createHulls } from '../src/render/hulls';
+import { createPortraits } from '../src/render/portrait';
 import { lightHulls } from '../src/render/materials';
 import type { RenderCtx } from '../src/render/types';
 
-// Dev bench for the hulls track.  ?view=ships|bosses|small|files|states|battle  &region=0..3  &zoom=1.5  &live=1
+// Dev bench for the hulls track.  ?view=law|portraits|marks|ships|bosses|small|files|states|battle  &region=0..3  &zoom=1.5  &live=1
 // stage=1 puts the same thing in the game's real stage (planet, effects, post) instead of this bench's painted sky.
 // Time stands still unless live=1: call __advance(seconds) to move it, and __act(action) to do something first.
 
@@ -19,7 +20,7 @@ const query = new URLSearchParams(location.search);
 const view = query.get('view') ?? 'battle';
 const region = Number(query.get('region') ?? 0);
 const zoom = Number(query.get('zoom') ?? 1);
-document.getElementById('nav')!.innerHTML = ['ships', 'bosses', 'small', 'files', 'states', 'battle'].map((v) => `<a href="?view=${v}&live=1">${v}</a>`).join('');
+document.getElementById('nav')!.innerHTML = ['law', 'portraits', 'marks', 'ships', 'bosses', 'small', 'files', 'states', 'battle'].map((v) => `<a href="?view=${v}&live=1">${v}</a>`).join('');
 
 const renderer = new THREE.WebGLRenderer({ antialias: true });
 renderer.setSize(innerWidth, innerHeight);
@@ -63,12 +64,41 @@ const labels: { text: string; at: THREE.Vector3 }[] = [];
 function gallery(rows: (BodySeed & { label?: string })[]): State {
   const s = newState({ you: rows[0]!, others: rows.slice(1), gate: 99 });
   // Everyone stands in profile, not at each other's throats.
-  for (const b of s.bodies) if (b.id === s.youBody || b.freed) b.target = null;
+  for (const b of s.bodies) if (view === 'law' || view === 'marks' || b.id === s.youBody || b.freed) b.target = null;
   rows.forEach((r) => labels.push({ text: r.label ?? r.name ?? HULLS[r.hull].name, at: new THREE.Vector3(r.x, 0, r.z + (HULLS[r.hull].r + 1.1)) }));
   return s;
 }
 
 function build(): State {
+  if (view === 'law') {
+    // The colour law side by side: the update's ships in the upper rows, the people's below them, nobody's and yours last.
+    const rows: { files: FileKind[]; freed: boolean; crew: number; z: number; tag: string }[] = [
+      { files: ['plate', 'gun', 'plate', 'update'], freed: false, crew: 1, z: -5.6, tag: 'white' },
+      { files: ['plate', 'gun', 'plate'], freed: true, crew: 1, z: -0.4, tag: 'freed' },
+      { files: ['plate', 'gun', 'plate'], freed: false, crew: 0, z: 5.2, tag: 'nobody' },
+    ];
+    const hulls: [BodySeed['hull'], number, number][] = [['lancer', -12.6, 120], ['barge', -4.6, 160], ['liner', 4.6, 420], ['warden', 12.8, 180]];
+    return gallery([
+      { hull: 'tug', files: ['plate', 'plate', 'engine', 'you'], x: 0, z: 9.6, crew: 40, label: 'yours' },
+      ...rows.flatMap((r) => hulls.map(([hull, x, crew]) => ({ hull, files: r.files.slice(), x, z: r.z, crew: r.crew * crew, freed: r.freed, label: `${hull} (${r.tag})` }))),
+    ]);
+  }
+  if (view === 'marks') {
+    // Everyone who wears an insignia. The upper two rows are announced for now, so ghosts can be looked at too: &ghosts=1.
+    const named: [string, BodySeed['hull'], FileKind[], number, number][] = [
+      ['VAULT', 'warden', ['plate', 'lock', 'gun', 'plate', 'update'], -11.5, -6], ['PRINTER', 'warden', ['plate', 'clock', 'forge', 'update'], -3.8, -6],
+      ['HYDRA', 'warden', ['plate', 'fan', 'gun', 'update'], 3.8, -6], ['VOODOO', 'warden', ['link', 'plate', 'gun', 'update'], 12.5, -6],
+      ['TWIN', 'lancer', ['gun', 'plate', 'gun', 'update'], -11.5, 0.5], ['RAILER', 'lancer', ['plate', 'rail', 'plate', 'update'], -3.8, 0.5],
+      ['GATLING', 'lancer', ['clock', 'gun', 'plate', 'update'], 4.4, 0.5], ['HASTY', 'barge', ['clock', 'launcher', 'plate', 'update'], 12.8, 0.5],
+      ['ARSENAL', 'liner', ['gun', 'gun', 'plate', 'gun', 'update'], -10.5, 7], ['MAGPIE', 'needle', ['hook', 'plate', 'update'], -1.5, 7], ['RAMMER', 'needle', ['engine', 'plate', 'update'], 5.5, 7],
+    ];
+    const seeds = named.map(([name, hull, files, x, z]): BodySeed => ({ name, hull, files, x, z, crew: 150 }));
+    const tug: BodySeed = { hull: 'tug', files: ['plate', 'plate', 'engine', 'you'], x: 13, z: 7.5, crew: 40 };
+    if (!query.get('ghosts')) return gallery([tug, ...seeds]);
+    const s = gallery([tug]);
+    s.waves = [{ at: 5, bodies: seeds }];
+    return s;
+  }
   if (view === 'ships') {
     return gallery([
       { hull: 'tug', files: ['you'], x: -300, z: 0 },
@@ -119,7 +149,7 @@ function build(): State {
     s.bodies[4]!.files[1]!.t = 1.5;
     return s;
   }
-  if (view === 'files') return newState({ you: { hull: 'tug', files: ['you'], x: 60, z: 60 }, others: [], gate: 99 });
+  if (view === 'files' || view === 'portraits') return newState({ you: { hull: 'tug', files: ['you'], x: 60, z: 60 }, others: [], gate: 99 });
   if (query.get('opener')) return opener([tug]);
   const spec: NodeSpec = { kind: (query.get('kind') ?? 'fight') as NodeSpec['kind'], level: Number(query.get('level') ?? 4), seed: Number(query.get('seed') ?? 7) };
   const boss = query.get('boss');
@@ -210,8 +240,33 @@ function draw(): void {
   stage.paint = false;
 }
 
-declare global { interface Window { __advance(seconds: number): unknown; __act(a: Action): void; __state: State; __pick(x: number, y: number): unknown; __cost(frames: number): number; __until(kind: string, extra?: number): unknown } }
+const { portrait } = createPortraits(renderer);
+if (view === 'portraits') {
+  // Every ship in every side, over dark and over light: edges must be clean on both. Drawn while the bench is running, so
+  // a portrait that disturbs the renderer shows up at once.
+  const sheet = document.createElement('div');
+  sheet.style.cssText = 'position:fixed;inset:30px 0 0;display:grid;grid-template-columns:repeat(8,1fr);gap:2px;overflow:auto;background:#000';
+  document.body.append(sheet);
+  const sides = ['mine', 'freed', 'white', 'grey'] as const;
+  const ships: [BodySeed['hull'], FileKind[]][] = [
+    ['tug', ['plate', 'plate', 'engine']], ['lancer', ['plate', 'gun', 'plate']], ['barge', ['launcher', 'plate', 'bomb']], ['needle', ['hook', 'plate']],
+    ['liner', ['plate', 'clock', 'gun', 'plate']], ['warden', ['shield', 'plate', 'gun']], ['warden', ['lock', 'plate', 'gun']], ['lancer', ['plate', 'rail', 'plate']],
+    ['carrier', ['plate', 'launcher', 'plate', 'launcher']], ['foundry', ['clock', 'forge', 'rail']], ['server', ['clock', 'gun', 'lock', 'launcher', 'plate']], ['station', ['plate', 'rm', 'clock']],
+  ];
+  const from = performance.now();
+  const all = ships.flatMap(([hull, files]) => ['#0a1220', '#dfe6ea'].flatMap((paper) => sides.map(async (side) => {
+    const img = new Image();
+    img.style.cssText = `width:100%;display:block;background:${paper}`;
+    sheet.append(img);
+    const own: FileKind[] = side === 'mine' ? [...files, 'you'] : side === 'white' ? [...files, 'update'] : files;
+    img.src = await portrait(hull, own, side);
+  })));
+  void Promise.all(all).then(() => { document.title = 'ready'; console.log(`# ${all.length} portraits in ${(performance.now() - from).toFixed(0)} ms`); });
+}
+
+declare global { interface Window { __portrait: typeof portrait; __advance(seconds: number): unknown; __act(a: Action): void; __state: State; __pick(x: number, y: number): unknown; __cost(frames: number): number; __until(kind: string, extra?: number): unknown } }
 window.__state = state;
+window.__portrait = portrait;
 window.__pick = (x, y) => {
   const hit = pickAt(x, y), body = bodyById(state, hit?.body ?? null);
   return hit && [body?.name, body?.files.find((f) => f.id === hit.file)?.kind];

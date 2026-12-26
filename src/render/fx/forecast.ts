@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { BEAT, HULLS } from '../../sim/files';
 import type { Preview } from '../../sim/preview';
 import { bodyById, flyPoint, isWhite } from '../../sim/step';
-import type { Body, State } from '../../sim/types';
+import type { Body, Event, State } from '../../sim/types';
 import type { Frame } from '../../game/contracts';
 import type { RenderCtx } from '../types';
 import { MARK } from './decals';
@@ -116,7 +116,18 @@ export class Forecast {
       if (!p.deaths.has(id)) kit.decals.add(MARK.ring, end.x, 0.1, end.z, r, color, strong * 0.8, true, 0.035);
     }
     for (const { at, event: e } of p.events) {
-      if (e.k === 'shot') {
+      if (e.k === 'steal') this.taken(s, p, at, e);
+      else if (e.k === 'hop') {
+        // You are where your file is: this is the ship you would wake up in.
+        const body = bodyById(s, e.to);
+        this.place(s, p, e.to, at, a);
+        if (body) {
+          const r = HULLS[body.hull].r;
+          kit.decals.add(MARK.ring, a.x, 0.08, a.z, (r * 1.2) / 0.9, CYAN, 1, true, 0.08);
+          kit.decals.add(MARK.glow, a.x, 0.05, a.z, r * 1.5, CYAN, 0.5, true);
+        }
+      } else if (e.k === 'shot') {
+        if (p.events.some((o) => o.at === at && o.event.k === 'steal' && !o.event.scoop && o.event.to === e.from)) continue;    // a claw: see taken()
         const shooter = bodyById(s, e.from);
         const color = e.from === s.youBody ? CYAN : shooter?.freed ? AMBER : RED;
         this.place(s, p, e.from, at, a);
@@ -138,6 +149,29 @@ export class Forecast {
         if (body) kit.decals.add(MARK.ring, a.x, 0.08, a.z, HULLS[body.hull].r * 1.3, AMBER, 0.9, true, 0.075);
       }
     }
+  }
+
+  /** A file changes hands without yours on it: a hook reaches for it, or your ship picks it up in passing. */
+  private taken(s: State, p: Preview, at: number, e: Extract<Event, { k: 'steal' }>): void {
+    const { kit } = this;
+    this.place(s, p, e.to, at, a);
+    // What you are only about to mount has no place yet; it is taken from where that ship will be.
+    if (!kit.partAt(e.file, b)) this.place(s, p, e.from, at, b);
+    const thief = bodyById(s, e.to), color = e.scoop ? CYAN : thief?.freed ? AMBER : RED, soon = 1 - 0.4 * (at / Math.max(1, p.horizon));
+    a.y = Math.max(a.y, 0.5); b.y = Math.max(b.y, 0.5);
+    const span = Math.max(0.1, a.distanceTo(b));
+    bend.addVectors(a, b).multiplyScalar(0.5); bend.y += 0.5 + span * 0.08;
+    if (e.scoop) {
+      kit.ribbons.curve(RIBBON.dots, b, bend, a, 0.09, CYAN, soon, 0.45, 0, 1, (kit.live * 2) % 0.45, 1);
+      kit.decals.add(MARK.ring, b.x, b.y, b.z, 1.05 + 0.05 * Math.sin(kit.live * 5), CYAN, 1, false, 0.07, 0, 0, 2.5);
+      kit.decals.add(MARK.glow, b.x, b.y, b.z, 1.5, CYAN, 0.7, false, 0, 0, 0, 2);
+      return;
+    }
+    const skip = Math.min(0.6, ((thief ? HULLS[thief.hull].r : 0.5) * 0.9) / span), reach = Math.max(skip + 0.1, 1 - 0.75 / span);
+    // Its cable, running home to the thief.
+    kit.ribbons.curve(RIBBON.line, a, bend, b, STREAK * 0.8, color, soon, 0, skip, reach, 0, 0.8);
+    kit.ribbons.curve(RIBBON.dots, a, bend, b, 0.15, color, soon, 0.7, skip, reach, -((kit.live * 2) % 0.7), 0.9);
+    kit.decals.add(MARK.clamp, b.x, b.y, b.z, 1.05, color, 1.2, false, 0.09, 0.35 + 0.25 * Math.sin(kit.live * 5), 0, 2.5);
   }
 
   /** Where a body will be `at` ticks from now, by its track. */

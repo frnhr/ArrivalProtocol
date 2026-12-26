@@ -2,6 +2,7 @@ import '@fontsource/jetbrains-mono';
 import * as THREE from 'three';
 import type { Frame, Hand } from '../src/game/contracts';
 import { createFx } from '../src/render/fx';
+import { lightHulls } from '../src/render/materials';
 import { Post } from '../src/render/post';
 import type { HullLayer, RenderCtx } from '../src/render/types';
 import { createWorld } from '../src/render/world';
@@ -41,6 +42,7 @@ const ctx: RenderCtx = {
 
 const world = createWorld(ctx);
 world.setRegion(Number(query.get('region') ?? 0));
+lightHulls(Number(query.get('region') ?? 0));
 
 // ------------------------------------------------------------------ hulls: a stand-in until the real ones are there
 
@@ -203,8 +205,26 @@ const duel = (): State => newState({
     { hull: 'rock', files: ['bomb'], x: 0, z: -1 },
   ],
 });
+/** Everything that announces itself: a wave two beats off, a flare one and a half, you behind a moon, and one of each to lose. */
+const omens = (): State => {
+  const s = newState({
+    you: { hull: 'tug', files: ['plate', 'gun', 'engine', 'you'], x: -9, z: 3 }, gate: 20,
+    others: [
+      { hull: 'moon', files: ['mass'], x: -10.5, z: -3.5 },
+      { hull: 'needle', name: 'MAGPIE', files: ['hook', 'plate', 'update'], x: 1, z: 6.5, crew: 60 },
+      { hull: 'warden', name: 'VAULT', files: ['bomb', 'lock', 'gun', 'update'], x: 7, z: -5, crew: 180 },
+      { hull: 'lancer', files: ['gun', 'plate'], x: 12, z: 5, crew: 120, freed: true },
+      { hull: 'rock', files: ['plate'], x: -3.5, z: 1.5 }, { hull: 'loose', files: ['clock'], x: -1.5, z: -2.5 },
+    ],
+  });
+  s.flare = { period: 80, next: 15, dx: -0.35, dz: -0.94 };
+  s.waves = [{ at: 17, bodies: [{ hull: 'lancer', name: 'RAILER', files: ['plate', 'rail', 'plate', 'update'], x: 14, z: -2, crew: 120 }, { hull: 'drone', files: ['engine'], x: 1.5, z: -7 }] }];
+  s.bodies.find((b) => b.name === 'MAGPIE')!.files[0]!.t = 12;
+  s.bodies.find((b) => b.name === 'VAULT')!.files[0]!.t = 25;
+  return s;
+};
 const SCENES: Record<string, () => State> = {
-  duel,
+  duel, omens,
   opener: () => opener([TUG]),
   fight: () => encounter({ kind: 'fight', level: 5, seed: 4 }, [TUG, { hull: 'lancer', name: 'LANCER', files: ['gun', 'plate'], crew: 90 }], []),
   swarm: () => encounter({ kind: 'swarm', level: 5, seed: 7 }, [TUG], []),
@@ -231,6 +251,19 @@ const hooks: Record<string, () => void> = {
   hold: () => { const w = white(); holdFile(fileOf(w, 'gun'), -8.5, 2.5, { type: 'move', file: fileOf(w, 'gun'), to: state.youBody, index: 0 }); },
   fly: () => { hand = { kind: 'ship' }; plane = { x: -4, z: 6 }; plan = preview(state, { type: 'fly', x: -4, z: 6 }); },
   aim: () => { hand = { kind: 'arrow', body: white().id }; plane = { x: 10, z: 2 }; plan = preview(state, { type: 'aim', body: white().id, target: white(1).id }); },
+  think: () => { plan = preview(state, { type: 'wait', beats: 2 }); },
+  /** The future of a flight past everything loose, and of a hook that takes `you`: made up, so it can be seen on any board. */
+  gather: () => {
+    hand = { kind: 'ship' }; plane = { x: 3, z: 1 };
+    const p = preview(state, { type: 'fly', x: 3, z: 1 });
+    for (const b of state.bodies.filter((o) => o.hull === 'rock' || o.hull === 'loose')) {
+      const f = b.files[0]!;
+      p.events.push({ at: 8, event: { k: 'steal', from: b.id, to: state.youBody, file: f.id, kind: f.kind, scoop: true } });
+    }
+    const w = white();
+    p.events.push({ at: 12, event: { k: 'steal', from: state.youBody, to: w.id, file: fileOf(you(), 'you'), kind: 'you' } }, { at: 12, event: { k: 'hop', from: state.youBody, to: w.id } });
+    plan = p;
+  },
   letgo: () => { hand = { kind: 'none' }; plan = null; },
   boom: () => pretend({ k: 'boom', x: 0, z: -1, r: 2.6, from: 0 }),
   chain: () => pretend({ k: 'boom', x: 0, z: -1, r: 2.6, from: 0 }, { k: 'boom', x: 4, z: 2, r: 2.6, from: 0 }, { k: 'boom', x: 7, z: -3, r: 2.6, from: 0 }),
@@ -245,6 +278,24 @@ const hooks: Record<string, () => void> = {
   infected: () => pretend({ k: 'infected', body: white().id }),
   eaten: () => pretend({ k: 'eaten', body: state.youBody, file: you().files[1]!.id, kind: 'gun' }),
   forged: () => pretend({ k: 'forged', body: white().id, file: white().files[0]!.id }),
+  scoop: () => {
+    for (const b of state.bodies.filter((o) => o.hull === 'rock' || o.hull === 'loose')) {
+      const before = cloneState(state), f = b.files.shift()!;
+      you().files.unshift(f);
+      emit([{ k: 'steal', from: b.id, to: state.youBody, file: f.id, kind: f.kind, scoop: true }], before);
+    }
+  },
+  lit: () => {
+    const w = white(1), f = w.files.find((o) => o.kind === 'bomb')!;
+    f.t = 30;
+    pretend({ k: 'lit', body: w.id, file: f.id });
+  },
+  sleep: () => { white().asleep = 60; pretend({ k: 'sleep', body: white().id }); },
+  lost: () => {
+    const before = cloneState(state), b = state.bodies.find((o) => o.hull === 'liner') ?? white();
+    state.bodies = state.bodies.filter((o) => o !== b);
+    emit([{ k: 'shatter', body: b.id, hull: b.hull, x: b.x, z: b.z }, { k: 'lost', body: b.id, crew: b.crew, x: b.x, z: b.z }], before);
+  },
   scorch: () => pretend({ k: 'scorch' }),
   fall: () => pretend({ k: 'fall', body: white(2).id }),
   trace: () => { state.traceFrom = white().id; state.trace = Math.min(state.traceMax - 1, state.trace + 25); },

@@ -17,7 +17,7 @@ export const ROLE = {
   core: 7,       // you.ai: glass with two eyes that always face the player
   void: 8,       // mass.sys: black, with a thin bright rim
   glass: 9,
-  hot: 10,       // red-hot, breathing
+  hot: 10,       // red-hot, breathing; `charge` blinks it: a lit fuse
   rock: 11,      // stone; cracks glow while `charge` is up
   blink: 12,     // status lights of the big machines
 } as const;
@@ -39,7 +39,7 @@ export const INK = {
 
 // ---------------------------------------------------------------- light, shared by every material here
 
-export const light = {
+const makeLight = () => ({
   uTime: { value: 0 },
   uSun: { value: new THREE.Vector3(-0.4, 0.62, -0.67).normalize() },
   uSunColor: { value: new THREE.Color() },
@@ -47,7 +47,19 @@ export const light = {
   uBounce: { value: new THREE.Color() },
   uLook: { value: new THREE.Vector2() },   // where you.ai looks, -1..1 on screen
   uMood: { value: 0 },                     // 0 calm, 1 afraid
-};
+  // Explosions near by: place and reach (0 = out), and colour times strength. fx/firelight.ts feeds them.
+  uFireAt: { value: [new THREE.Vector4(), new THREE.Vector4()] },
+  uFireColor: { value: [new THREE.Color(0), new THREE.Color(0)] },
+});
+export type Light = ReturnType<typeof makeLight>;
+/** The light of the battle, shared by everything in it. */
+export const light = makeLight();
+/** Light of its own for a picture taken elsewhere, so the battle never sees it change. */
+export function studioLight(region: number): Light {
+  const own = makeLight();
+  lightHulls(region, own);
+  return own;
+}
 
 const REGION_LIGHT: readonly { sun: number; power: number; sky: number; bounce: number }[] = [
   { sun: 0xffe2b8, power: 3.9, sky: 0x7f97b8, bounce: 0x2fa3b8 },
@@ -57,12 +69,12 @@ const REGION_LIGHT: readonly { sun: number; power: number; sky: number; bounce: 
 ];
 
 /** Match the ships to the planet below them: sun, sky fill and the bounce off its clouds. */
-export function lightHulls(region: number): void {
+export function lightHulls(region: number, into: Light = light): void {
   const r = REGION_LIGHT[region];
   if (!r) throw new Error(`no region ${region}`);
-  light.uSunColor.value.set(r.sun).multiplyScalar(r.power);
-  light.uSky.value.set(r.sky).multiplyScalar(1.25);
-  light.uBounce.value.set(r.bounce).multiplyScalar(1.5);
+  into.uSunColor.value.set(r.sun).multiplyScalar(r.power);
+  into.uSky.value.set(r.sky).multiplyScalar(1.25);
+  into.uBounce.value.set(r.bounce).multiplyScalar(1.5);
 }
 lightHulls(0);
 
@@ -142,7 +154,7 @@ const MACHINE_VERTEX = /* glsl */ `
 
 const MACHINE_FRAGMENT = /* glsl */ `
   uniform float uTime; uniform vec3 uSun; uniform vec3 uSunColor; uniform vec3 uSky; uniform vec3 uBounce;
-  uniform vec2 uLook; uniform float uMood;
+  uniform vec2 uLook; uniform float uMood; uniform vec4 uFireAt[2]; uniform vec3 uFireColor[2];
   varying vec3 vColor; varying vec3 vBary; varying vec3 vLocal; varying vec3 vWorld; varying vec3 vNormal2; varying float vAo;
   flat varying vec3 vInfo; flat varying vec4 vAct; flat varying vec4 vFx; flat varying vec4 vWipe; flat varying vec4 vMore;
   ${FACTION_GLSL}
@@ -154,7 +166,7 @@ const MACHINE_FRAGMENT = /* glsl */ `
     int role = int(vInfo.x + 0.5);
     float value = vInfo.y;
     vec3 V = normalize(cameraPosition - vWorld), N = normalize(vNormal2);
-    bool inside = dot(N, V) < 0.0;                                      // shards show their insides
+    bool inside = !gl_FrontFacing;                                      // shards show their insides
     if (inside) N = -N;
     float facing = max(dot(N, V), 0.0), fresnel = pow(1.0 - facing, 3.0);
     float pixel = length(fwidth(vLocal)) * 0.7;                        // size of a pixel in model units
@@ -164,7 +176,8 @@ const MACHINE_FRAGMENT = /* glsl */ `
     float faction = mix(vWipe.y, vWipe.z, behind);
     float front = vWipe.y == vWipe.z ? 0.0 : exp(-abs(vLocal.x - vWipe.x) * 7.0);
     vec3 tint = factionColor(faction);
-    float bleached = faction > 2.5 ? 1.0 : 0.0;
+    float bleached = faction > 2.5 ? 1.0 : 0.0, homely = faction > 1.5 && faction < 2.5 ? 1.0 : 0.0;
+    float turning = fwidth(facing);                                    // how much of a bend one pixel has to swallow
 
     // Hard edges of the model, found from the triangle's own corners: worn bright metal, one or two pixels wide.
     int hard = int(vInfo.z + 0.5);
@@ -173,19 +186,23 @@ const MACHINE_FRAGMENT = /* glsl */ `
     if ((hard & 1) != 0) edge = min(edge, away.x);
     if ((hard & 2) != 0) edge = min(edge, away.y);
     if ((hard & 4) != 0) edge = min(edge, away.z);
-    float edgeWidth = clamp(0.022 / pixel, 0.8, 5.0);
-    float rim = 1.0 - smoothstep(edgeWidth * 0.5, edgeWidth * 1.5, edge);
+    float wear = 0.022 / pixel, edgeWidth = clamp(wear, 0.8, 5.0);
+    float rim = (1.0 - smoothstep(edgeWidth * 0.5, edgeWidth * 1.5, edge)) * mix(0.4, 1.0, smoothstep(0.55, 1.5, wear));   // thinner than a pixel it would only sparkle
 
     vec3 base = vColor * (role == 0 ? 0.86 + 0.28 * vMore.z : 1.0), glow = vec3(0.0);   // no two plates quite alike
     float gloss = 0.25, ao = vAo;
-    float grain = noise3(vLocal * 9.0 + vMore.z * 17.0);
 
     if (role == 1) {
       float lum = dot(base, vec3(0.3, 0.6, 0.1));
-      base = mix(base, mix(vec3(0.30, 0.35, 0.43), vec3(0.74, 0.84, 0.98), smoothstep(0.02, 0.28, lum)), bleached);
+      base = mix(base, mix(vec3(0.30, 0.34, 0.40), vec3(0.93, 0.94, 0.95), smoothstep(0.02, 0.28, lum)), bleached);
+      if (faction < 0.5) base = mix(base, vec3(lum), 0.62) * vec3(0.60, 0.64, 0.70);     // nobody aboard: the paint has gone dull
       gloss = mix(0.25, 0.7, bleached);
+    } else if (role == 0) {
+      // The machines on a white ship are drained too, or its rust-red plates would be the warmest thing in the picture.
+      base = mix(base, dot(base, vec3(0.42, 0.50, 0.08)) * vec3(1.60, 1.64, 1.72) + 0.008, 0.70 * bleached);
     }
     if (role <= 1) {
+      float grain = noise3(vLocal * 9.0 + vMore.z * 17.0);
       // Panel seams and rubbed paint, on the two axes the surface runs along.
       vec3 an = abs(normalize(cross(dFdx(vLocal), dFdy(vLocal))));
       vec2 uv = an.y > 0.6 ? vLocal.xz : an.z > 0.6 ? vLocal.xy : vLocal.zy;
@@ -200,11 +217,13 @@ const MACHINE_FRAGMENT = /* glsl */ `
       base = mix(base, metal, rim * (0.45 + 0.4 * worn) * (1.0 - 0.6 * bleached));
       base *= 0.90 + 0.2 * grain;
     } else if (role == 2) {
-      base = tint * 0.35; glow = tint * (faction < 0.5 ? 0.12 : 0.95);
+      base = tint * 0.35; glow = tint * (faction < 0.5 ? 0.12 : 0.95 + 0.75 * homely);
     } else if (role == 3) {
       float shown = step(value, vWipe.w);
       float shimmer = 0.82 + 0.18 * sin(uTime * (0.6 + value * 2.0) + value * 80.0);
-      vec3 lamp = bleached > 0.5 ? vec3(0.85, 0.93, 1.0) * 1.1 : vec3(1.0, 0.36, 0.035) * 1.25 * shimmer * (0.7 + 0.5 * fract(value * 17.0));
+      // Under the update they are cold and even. In a wreck they are people again: what goes out there is always amber.
+      vec3 lamp = bleached > 0.5 && vMore.x == 0.0 ? vec3(0.85, 0.93, 1.0) * 1.1
+        : vec3(1.0, 0.36, 0.035) * mix(1.25, 1.95, homely) * shimmer * (0.7 + 0.5 * fract(value * 17.0));
       base = vec3(0.025, 0.03, 0.04); gloss = 0.9;
       glow = lamp * shown * step(0.5, faction);
     } else if (role == 4) {
@@ -247,6 +266,7 @@ const MACHINE_FRAGMENT = /* glsl */ `
       float crust = smoothstep(0.35, 0.75, noise3(vLocal * 6.0 + vec3(0.0, uTime * 0.25, 0.0)));
       base = vec3(0.10, 0.012, 0.01);
       glow = mix(vec3(0.75, 0.012, 0.03), vec3(1.0, 0.13, 0.07), crust) * (0.55 + 0.45 * beat + 0.55 * crust);
+      glow = mix(glow, vec3(3.2, 0.34, 0.26), vAct.x);
     } else if (role == 11) {
       float vein = abs(noise3(vLocal * 1.9 + vMore.z * 31.0) - 0.5) + 0.35 * abs(noise3(vLocal * 4.6 + 9.0) - 0.5);
       base *= 0.82 + 0.36 * noise3(vLocal * 3.0 + vMore.z * 9.0);
@@ -262,10 +282,15 @@ const MACHINE_FRAGMENT = /* glsl */ `
     }
 
     // Asleep: rime over everything, lamps out.
-    float ice = vFx.w * (0.62 + 0.38 * smoothstep(0.35, 0.6, noise3(vLocal * 5.0)));
-    base = mix(base, vec3(0.42, 0.50, 0.86), ice * 0.85);
-    glow *= 1.0 - 0.85 * vFx.w;
-    gloss = mix(gloss, 1.1, ice);
+    float ice = 0.0;
+    if (vFx.w > 0.002) {
+      // Thickest where snow would lie, with fern-like edges creeping down the sides.
+      float fern = noise3(vLocal * 5.0) * 0.65 + noise3(vLocal * 14.0) * 0.35;
+      ice = vFx.w * smoothstep(0.30, 0.52, fern + 0.22 * N.y);
+      base = mix(base, vec3(0.37, 0.49, 0.60) * (0.8 + 0.5 * fern), 0.30 * vFx.w + 0.58 * ice);
+      glow *= 1.0 - 0.85 * vFx.w;
+      gloss = mix(gloss, 1.1, ice);
+    }
 
     // Burnt: soot in patches, black insides, and a torn rim that glows until it cools.
     float soot = vMore.y, torn = 0.0;
@@ -277,28 +302,52 @@ const MACHINE_FRAGMENT = /* glsl */ `
       torn = 1.0 - smoothstep(0.0, clamp(0.055 / pixel, 1.2, 9.0), tear);
       if (inside) { base = vec3(0.03, 0.026, 0.026); gloss = 0.05; }
     }
-    base = mix(base, vec3(0.022, 0.018, 0.017), soot * (0.35 + 0.6 * smoothstep(0.35, 0.65, noise3(vLocal * 1.7 + 5.0))));
-    glow *= 1.0 - soot;
+    if (soot > 0.0) {
+      base = mix(base, vec3(0.022, 0.018, 0.017), soot * (0.35 + 0.6 * smoothstep(0.35, 0.65, noise3(vLocal * 1.7 + 5.0))));
+      if (role != 3) glow *= 1.0 - soot;                                // windows go out one by one instead: see iWipe.w
+    }
 
-    float sun = max(dot(N, uSun), 0.0);
+    // A facet seen edge-on is a sliver thinner than a pixel. The sun stands behind the arena, so those just over the
+    // horizon of a shape are its brightest: fully lit they are a string of sparks along every dark silhouette.
+    float open = vMore.x > 0.0 ? 1.0 : smoothstep(0.02, 0.24, facing);
+    float sun = max(dot(N, uSun), 0.0) * open;
     vec3 H = normalize(uSun + V);
-    float spec = pow(max(dot(N, H), 0.0), mix(18.0, 90.0, clamp(gloss, 0.0, 1.0))) * gloss * step(0.0, dot(N, uSun));
+    float spec = pow(max(dot(N, H), 0.0), mix(18.0, 90.0, clamp(gloss, 0.0, 1.0))) * gloss * step(0.0, dot(N, uSun)) * open;
     float up = N.y * 0.5 + 0.5;
-    vec3 ambient = mix(uBounce, uSky, smoothstep(0.15, 0.95, up)) * ao * ao;
-    vec3 lit = base * (uSunColor * sun * mix(0.35, 1.0, ao) * 0.48 + ambient * 0.85);
-    lit += uSunColor * spec * 0.35 * ao;
-    lit += (uSky * 0.30 + uBounce * 0.28) * fresnel * (0.35 + 0.65 * ao) * (0.25 + gloss * 0.6);
-    lit += uSunColor * rim * sun * 0.05;
-    // The sun stands behind the arena: every silhouette catches a thin line of it, which lifts ships off the planet.
-    lit += uSunColor * pow(1.0 - facing, 2.6) * smoothstep(-0.35, 0.5, dot(N, uSun)) * 0.30 * ao * step(vMore.x, 0.0);
+    // The colour law outranks the weather: a white ship stands in clean cold light and a freed one in warm light, under
+    // every sun. Without this both turn peach over the ember world and lilac over the ice giant.
+    float level = dot(uSunColor, vec3(0.333));
+    vec3 sunC = mix(mix(uSunColor, vec3(1.10, 1.06, 1.00) * level, 0.90 * bleached), vec3(1.16, 0.96, 0.72) * level, 0.40 * homely);
+    vec3 skyC = mix(mix(uSky, vec3(0.52, 0.62, 0.78), 0.75 * bleached), vec3(0.74, 0.56, 0.42), 0.35 * homely);
+    vec3 bounceC = mix(mix(uBounce, vec3(0.34, 0.45, 0.66), 0.75 * bleached), vec3(0.80, 0.42, 0.20), 0.35 * homely);
+    vec3 ambient = mix(bounceC, skyC, smoothstep(0.15, 0.95, up)) * ao * ao;
+    vec3 lit = base * (sunC * sun * mix(0.35, 1.0, ao) * 0.48 + ambient * 0.85);
+    lit += sunC * spec * 0.35 * ao;
+    lit += (skyC * 0.30 + bounceC * 0.28) * fresnel * (0.35 + 0.65 * ao) * (0.25 + gloss * 0.6);
+    lit += sunC * rim * sun * 0.05;
+    // The sun stands behind the arena: every silhouette catches a thin line of it, which lifts ships off the planet. It
+    // stops short of the last grazing pixel, where multisampling cannot help and the line would break into crawling dots.
+    float brink = 1.0 - max(facing, 0.3);
+    lit += sunC * brink * brink * (1.0 - smoothstep(0.25, 0.8, turning)) * smoothstep(-0.35, 0.5, dot(N, uSun)) * 0.22 * ao * step(vMore.x, 0.0);
+    // Fire near by.
+    for (int i = 0; i < 2; i++) {
+      if (uFireAt[i].w <= 0.0) continue;
+      vec3 way = uFireAt[i].xyz - vWorld;
+      float gone = dot(way, way) / (uFireAt[i].w * uFireAt[i].w);
+      if (gone >= 1.0) continue;
+      float wrap = max(dot(N, normalize(way)) * 0.75 + 0.25, 0.0);
+      lit += (base + 0.03) * uFireColor[i] * wrap * (1.0 - gone) * (1.0 - gone) * mix(0.4, 1.0, ao);
+    }
 
     vec3 color = lit + glow;
     color += tint * front * 2.6;
     // Heat is a promise of fire: red first, then orange, crawling over the plates.
-    float crawl = noise3(vLocal * 4.0 - vec3(0.0, uTime * 1.6, 0.0));
-    vec3 fire = mix(vec3(1.0, 0.035, 0.05), vec3(1.0, 0.33, 0.10), smoothstep(0.5, 1.6, vFx.y + crawl * 0.5));
-    color = mix(color, color * vec3(1.0, 0.45, 0.4), min(1.0, vFx.y * 0.8));
-    color += fire * vFx.y * (0.10 + 1.1 * smoothstep(0.35, 0.8, crawl) + 1.2 * fresnel + 0.9 * rim);
+    if (vFx.y > 0.002) {
+      float crawl = noise3(vLocal * 4.0 - vec3(0.0, uTime * 1.6, 0.0));
+      vec3 fire = mix(vec3(1.0, 0.035, 0.05), vec3(1.0, 0.33, 0.10), smoothstep(0.5, 1.6, vFx.y + crawl * 0.5));
+      color = mix(color, color * vec3(1.0, 0.45, 0.4), min(1.0, vFx.y * 0.8));
+      color += fire * vFx.y * (0.10 + 1.1 * smoothstep(0.35, 0.8, crawl) + 1.2 * fresnel + 0.9 * rim);
+    }
     color += mix(vec3(1.0, 0.10, 0.03), vec3(1.0, 0.45, 0.12), torn) * torn * vMore.w * 1.7;
     color += factionColor(1.0) * vFx.z * (0.10 + 1.6 * pow(1.0 - facing, 2.0) + 1.1 * rim);
     color = mix(color, vec3(2.4), clamp(vFx.x, 0.0, 1.0));
@@ -308,8 +357,47 @@ const MACHINE_FRAGMENT = /* glsl */ `
     #include <colorspace_fragment>
   }`;
 
-export function machineMaterial(): THREE.ShaderMaterial {
-  return new THREE.ShaderMaterial({ vertexShader: MACHINE_VERTEX, fragmentShader: MACHINE_FRAGMENT, uniforms: light, side: THREE.DoubleSide });
+/**
+ * Have the driver build a group's shaders now instead of at their first appearance, which would drop a frame. A program
+ * depends on what it draws into, so this stands in for the stage's own target: linear light, no tone map.
+ */
+export function precompile(renderer: THREE.WebGLRenderer, group: THREE.Object3D, camera: THREE.Camera, scene: THREE.Scene): void {
+  const before = renderer.getRenderTarget(), like = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType });
+  renderer.setRenderTarget(like);
+  renderer.compile(group, camera, scene);
+  renderer.setRenderTarget(before);
+  like.dispose();
+}
+
+export function machineMaterial(side: THREE.Side = THREE.FrontSide, by: Light = light): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({ vertexShader: MACHINE_VERTEX, fragmentShader: MACHINE_FRAGMENT, uniforms: by, side });
+}
+
+/** The same models as light alone: edges and rims in the owner's colour, for a ship that is not here yet. iFx.x = how clearly. */
+export function ghostMaterial(): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    vertexShader: MACHINE_VERTEX, uniforms: light, transparent: true, depthWrite: false, premultipliedAlpha: true, side: THREE.FrontSide,
+    fragmentShader: /* glsl */ `
+      uniform float uTime;
+      varying vec3 vBary; varying vec3 vLocal; varying vec3 vWorld; varying vec3 vNormal2;
+      flat varying vec3 vInfo; flat varying vec4 vFx; flat varying vec4 vWipe;
+      ${FACTION_GLSL}
+      void main() {
+        float facing = abs(dot(normalize(vNormal2), normalize(cameraPosition - vWorld)));
+        int hard = int(vInfo.z + 0.5);
+        vec3 away = vBary / max(fwidth(vBary), vec3(1e-5));
+        float edge = 1e3;
+        if ((hard & 1) != 0) edge = min(edge, away.x);
+        if ((hard & 2) != 0) edge = min(edge, away.y);
+        if ((hard & 4) != 0) edge = min(edge, away.z);
+        float line = 1.0 - smoothstep(0.5, 1.5, edge);
+        float sweep = 0.75 + 0.25 * sin(vLocal.x * 5.0 - uTime * 4.0);
+        float a = vFx.x * sweep * (0.10 + 0.62 * line + 0.45 * (1.0 - facing) * (1.0 - facing));
+        gl_FragColor = vec4(factionColor(vWipe.z) * a, a * 0.7);
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
+      }`,
+  });
 }
 
 // ---------------------------------------------------------------- flames and bubbles
@@ -479,10 +567,20 @@ export class Pool {
   }
   /** Only the part in use goes to the GPU. */
   private upload(a: THREE.InstancedBufferAttribute, length: number): void { a.clearUpdateRanges(); a.addUpdateRange(0, length); a.needsUpdate = true; }
-  dispose(): void { this.mesh.geometry.dispose(); this.mesh.dispose(); }
+  dispose(): void {
+    // The model's own buffers stay: somebody else may still be drawing it.
+    const g = this.mesh.geometry, own = new Set<unknown>(this.attrs);
+    for (const [name, attr] of Object.entries(g.attributes)) if (!own.has(attr)) g.deleteAttribute(name);
+    g.dispose(); this.mesh.dispose();
+  }
 }
 
 // ---------------------------------------------------------------- the model kit
+
+/** Work that can be put down between any two steps. */
+export type Work<T> = Generator<void, T, void>;
+/** Triangles handled between two breaks, where each costs a microsecond or so. */
+const SLICE = 400;
 
 type V3 = [number, number, number];
 interface Tri { p: V3[]; n: V3[]; c: THREE.Color; role: Role; value: number; anim: [Anim, number, number, number] }
@@ -523,7 +621,11 @@ export class Kit {
     const v = new THREE.Vector3();
     const place = (p: V3): V3 => { v.set(...p).applyMatrix4(this.m); return [v.x, v.y, v.z]; };
     const turn = (p: V3): V3 => { v.set(...p).applyMatrix3(this.nm).normalize(); return [v.x, v.y, v.z]; };
-    this.tris.push({ p: [place(a), place(b), place(c)], n: [turn(na), turn(nb), turn(nc)], c: this.color, role: this.role, value: this.value, anim: this.anim });
+    const p: V3[] = [place(a), place(b), place(c)], n: V3[] = [turn(na), turn(nb), turn(nc)];
+    // Wound to agree with its normals, whatever order the shape came in: a whole ship is drawn from outside only.
+    const way = cross(sub(p[1]!, p[0]!), sub(p[2]!, p[0]!));
+    if (dot(way, n[0]!) + dot(way, n[1]!) + dot(way, n[2]!) < 0) { p.reverse(); n.reverse(); }
+    this.tris.push({ p, n, c: this.color, role: this.role, value: this.value, anim: this.anim });
   }
   /** A flat polygon (convex, in order), facing away from `inside`. */
   private face(points: V3[], inside: V3): void {
@@ -674,15 +776,22 @@ export class Kit {
     return this;
   }
 
-  /** Weld it all into one geometry: small enough triangles, baked ambient occlusion, hard edges and explosion chunks. */
-  build(opts: { chunks: number; reach: number; floor?: boolean; maxEdge?: number }): THREE.BufferGeometry {
-    const tris = subdivide(this.tris, opts.maxEdge ?? 0.75);
+  /**
+   * Weld it all into one geometry: small enough triangles, baked ambient occlusion, hard edges and explosion chunks.
+   * A big ship takes a tenth of a second, so the work comes in slices of about a millisecond: see hulls.ts, Models.
+   */
+  *build(opts: { chunks: number; reach: number; floor?: boolean; maxEdge?: number }): Work<THREE.BufferGeometry> {
+    yield;                                                 // putting the shapes together was the first piece
+    const tris = yield* subdivide(this.tris, opts.maxEdge ?? 0.75);
     const count = tris.length * 3;
     const position = new Float32Array(count * 3), normal = new Float32Array(count * 3), color = new Float32Array(count * 3);
     const info = new Float32Array(count * 4), anim = new Float32Array(count * 4), chunk = new Float32Array(count * 4);
-    const occlusion = bakeOcclusion(tris, opts.reach, opts.floor ?? false);
-    const chunks = shardOf(tris, opts.chunks), hard = hardEdges(tris, chunks);
-    tris.forEach((t, i) => {
+    const occlusion = yield* bakeOcclusion(tris, opts.reach, opts.floor ?? false);
+    const chunks = yield* shardOf(tris, opts.chunks);
+    const hard = yield* hardEdges(tris, chunks);
+    for (let i = 0; i < tris.length; i++) {
+      const t = tris[i]!;
+      if (i % SLICE === 0) yield;
       for (let c = 0; c < 3; c++) {
         const at = i * 3 + c;
         position.set(t.p[c]!, at * 3);
@@ -692,7 +801,7 @@ export class Kit {
         anim.set(t.anim, at * 4);
         chunk.set(chunks[i]!, at * 4);
       }
-    });
+    }
     const g = new THREE.BufferGeometry();
     const put = (name: string, data: Float32Array, size: number): void => { g.setAttribute(name, new THREE.BufferAttribute(data, size)); };
     put('position', position, 3); put('normal', normal, 3); put('aColor', color, 3);
@@ -703,13 +812,14 @@ export class Kit {
 }
 
 /** Split long edges at their middle. Neighbours split a shared edge the same way, so no cracks open. */
-function subdivide(source: Tri[], maxEdge: number): Tri[] {
+function* subdivide(source: Tri[], maxEdge: number): Work<Tri[]> {
   let tris = source;
   for (let pass = 0; pass < 4; pass++) {
     const out: Tri[] = [];
     let split = false;
-    for (const t of tris) {
-      const [a, b, c] = t.p as [V3, V3, V3], [na, nb, nc] = t.n as [V3, V3, V3];
+    for (let i = 0; i < tris.length; i++) {
+      if (i % SLICE === SLICE - 1) yield;
+      const t = tris[i]!, [a, b, c] = t.p as [V3, V3, V3], [na, nb, nc] = t.n as [V3, V3, V3];
       const long = [[a, b], [b, c], [c, a]].map(([p, q]) => Math.hypot(...sub(p!, q!)) > maxEdge) as [boolean, boolean, boolean];
       if (!long[0] && !long[1] && !long[2]) { out.push(t); continue; }
       split = true;
@@ -736,36 +846,47 @@ function subdivide(source: Tri[], maxEdge: number): Tri[] {
 
 /** Per triangle, one bit for each edge (the one facing corner i) where the surface turns sharply or stops, and three
  *  more for the edges along which an explosion will tear it. */
-function hardEdges(tris: Tri[], chunks: [number, number, number, number][]): number[] {
+function* hardEdges(tris: Tri[], chunks: [number, number, number, number][]): Work<number[]> {
   const key = (p: V3): string => `${Math.round(p[0] * 500)},${Math.round(p[1] * 500)},${Math.round(p[2] * 500)}`;
   const flat = tris.map((t) => unit(cross(sub(t.p[1]!, t.p[0]!), sub(t.p[2]!, t.p[0]!))));
   const users = new Map<string, number[]>();
-  const names = tris.map((t, i) => {
-    const k = t.p.map(key) as [string, string, string];
-    return ([[1, 2], [2, 0], [0, 1]] as const).map(([a, b]) => {
+  const names: string[][] = [], out: number[] = [];
+  for (let i = 0; i < tris.length; i++) {
+    if (i % SLICE === 0) yield;
+    const k = tris[i]!.p.map(key) as [string, string, string];
+    names.push(([[1, 2], [2, 0], [0, 1]] as const).map(([a, b]) => {
       const name = k[a] < k[b] ? `${k[a]}|${k[b]}` : `${k[b]}|${k[a]}`;
       const list = users.get(name);
       if (list) list.push(i); else users.set(name, [i]);
       return name;
-    });
-  });
-  return tris.map((_, i) => names[i]!.reduce((bits, name, e) => {
-    const list = users.get(name)!;
-    const sharp = list.length === 1 || list.some((o) => Math.abs(dot(flat[o]!, flat[i]!)) < 0.84);
-    const torn = list.some((o) => chunks[o]![3] !== chunks[i]![3]);
-    return bits | (sharp ? 1 << e : 0) | (torn ? 8 << e : 0);
-  }, 0));
+    }));
+  }
+  for (let i = 0; i < tris.length; i++) {
+    if (i % SLICE === 0) yield;
+    out.push(names[i]!.reduce((bits, name, e) => {
+      const list = users.get(name)!;
+      const sharp = list.length === 1 || list.some((o) => Math.abs(dot(flat[o]!, flat[i]!)) < 0.84);
+      const torn = list.some((o) => chunks[o]![3] !== chunks[i]![3]);
+      return bits | (sharp ? 1 << e : 0) | (torn ? 8 << e : 0);
+    }, 0));
+  }
+  return out;
 }
 
 /** Break the model into chunks round random triangles: [chunk centre, seed] per triangle. */
-function shardOf(tris: Tri[], count: number): [number, number, number, number][] {
+function* shardOf(tris: Tri[], count: number): Work<[number, number, number, number][]> {
   const mid = tris.map((t): V3 => [0, 1, 2].map((k) => (t.p[0]![k]! + t.p[1]![k]! + t.p[2]![k]!) / 3) as V3);
   const seeds = Array.from({ length: count }, (_, i) => mid[Math.floor((((i + 1) * 0.6180339) % 1) * mid.length)]!);
-  const own = mid.map((p) => {
+  const own: number[] = [];
+  for (const p of mid) {
+    if (own.length % SLICE === 0) yield;
     let best = 0, bestD = Infinity;
-    seeds.forEach((q, i) => { const d = Math.hypot(...sub(p, q)); if (d < bestD) { bestD = d; best = i; } });
-    return best;
-  });
+    for (let i = 0; i < seeds.length; i++) {
+      const q = seeds[i]!, d = (p[0] - q[0]) ** 2 + (p[1] - q[1]) ** 2 + (p[2] - q[2]) ** 2;
+      if (d < bestD) { bestD = d; best = i; }
+    }
+    own.push(best);
+  }
   const sum = seeds.map(() => [0, 0, 0, 0]);
   own.forEach((s, i) => { const a = sum[s]!, p = mid[i]!; a[0]! += p[0]; a[1]! += p[1]; a[2]! += p[2]; a[3]!++; });
   return own.map((s) => { const a = sum[s]!; return [a[0]! / a[3]!, a[1]! / a[3]!, a[2]! / a[3]!, ((s + 1) * 0.7548777) % 1]; });
@@ -777,7 +898,7 @@ const RAYS: V3[] = Array.from({ length: 40 }, (_, i) => {
 });
 
 /** Ambient occlusion per corner: rasterise the model into a coarse voxel grid once, then march short rays through it. */
-function bakeOcclusion(tris: Tri[], reach: number, floor: boolean): Float32Array {
+function* bakeOcclusion(tris: Tri[], reach: number, floor: boolean): Work<Float32Array> {
   const lo: V3 = [Infinity, Infinity, Infinity], hi: V3 = [-Infinity, -Infinity, -Infinity];
   for (const t of tris) for (const p of t.p) for (let k = 0; k < 3; k++) { lo[k] = Math.min(lo[k]!, p[k]!); hi[k] = Math.max(hi[k]!, p[k]!); }
   const cell = Math.max(0.035, Math.max(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]) / 80);
@@ -787,8 +908,9 @@ function bakeOcclusion(tris: Tri[], reach: number, floor: boolean): Float32Array
     const i = Math.floor((x - lo[0]) / cell), j = Math.floor((y - lo[1]) / cell), k = Math.floor((z - lo[2]) / cell);
     return i < 0 || j < 0 || k < 0 || i >= size[0] || j >= size[1] || k >= size[2] ? -1 : i + size[0] * (j + size[1] * k);
   };
-  for (const t of tris) {
-    const [a, b, c] = t.p as [V3, V3, V3], e = sub(b, a), f = sub(c, a);
+  for (let n = 0; n < tris.length; n++) {
+    if (n % SLICE === 0) yield;
+    const [a, b, c] = tris[n]!.p as [V3, V3, V3], e = sub(b, a), f = sub(c, a);
     const steps = Math.ceil(Math.max(Math.hypot(...e), Math.hypot(...f), Math.hypot(...sub(c, b))) / (cell * 0.8)) + 1;
     for (let i = 0; i <= steps; i++) for (let j = 0; j <= steps - i; j++) {
       const u = i / steps, v = j / steps;
@@ -797,7 +919,8 @@ function bakeOcclusion(tris: Tri[], reach: number, floor: boolean): Float32Array
     }
   }
   const out = new Float32Array(tris.length * 3), known = new Map<string, number>();
-  tris.forEach((t, i) => {
+  for (let i = 0; i < tris.length; i++) {
+    const t = tris[i]!;
     for (let c = 0; c < 3; c++) {
       const p = t.p[c]!, n = t.n[c]!;
       const key = `${Math.round(p[0] * 100)},${Math.round(p[1] * 100)},${Math.round(p[2] * 100)},${Math.round(n[0] * 4)},${Math.round(n[1] * 4)},${Math.round(n[2] * 4)}`;
@@ -816,9 +939,10 @@ function bakeOcclusion(tris: Tri[], reach: number, floor: boolean): Float32Array
         }
         ao = 1 - 0.95 * (blocked / total);
         known.set(key, ao);
+        if (known.size % 60 === 0) yield;                  // a corner marches some twenty rays: these are the slow ones
       }
       out[i * 3 + c] = ao;
     }
-  });
+  }
   return out;
 }
