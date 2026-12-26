@@ -53,9 +53,11 @@ export interface Act {
   lifted: FileInst | null;         // the file in the beam: nowhere, so it neither works nor burns
   from: number | null;             // the body it came from
   touching: number | null;         // the white ship this act disturbs (feeds the trace)
+  scooped: number[];               // the bodies this flight has already taken a file from
 }
 
-export interface Wave { at: number; bodies: BodySeed[] }
+/** `eager`: it comes at once when nobody armed is left, so that good play is answered and not left waiting. */
+export interface Wave { at: number; bodies: BodySeed[]; eager?: boolean }
 export interface BodySeed { hull: HullKind; files: FileKind[]; x: number; z: number; crew?: number; name?: string; ttl?: number; freed?: boolean }
 
 export interface Mods {            // the rival's patches, and encounter weather

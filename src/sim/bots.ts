@@ -1,7 +1,7 @@
 import { BEAT, FILES, HULLS, TUNE, WEAPONS, arrowSet } from './files';
 import { makeRng } from './rng';
-import { alongLine, arrowIndex, bodyById, canUndo, check, cloneState, flareVictims, has, hostileLeft, isShip, isWhite, resolve, start, tick, undoTo } from './step';
-import type { Action, Body, FileKind, State } from './types';
+import { alongLine, arrowIndex, bodyById, canUndo, check, cloneState, flareVictims, flyPoint, has, hostileLeft, isShip, isWhite, resolve, scoopable, start, tick, undoTo } from './step';
+import type { Action, Body, FileInst, FileKind, State } from './types';
 
 // Search bots. They prove the rules have depth (a planner must beat a greedy player, which must beat an idle one), they
 // tune the numbers, and the encounter director uses the cheap one to throw away boards with no answer.
@@ -60,6 +60,31 @@ function hidingPlaces(s: State, me: Body): [number, number][] {
   return out.filter(([x, z]) => Math.abs(x) <= TUNE.arena.x && Math.abs(z) <= TUNE.arena.z);
 }
 
+/**
+ * Flights that bring something back: the preview rings what a flight will pick up, so people find the ones that take two
+ * things at once. The best three by files per beat, from spots beside everything that can be had.
+ */
+function harvests(s: State, me: Body): [number, number][] {
+  const goods = s.bodies.filter((b) => scoopable(s, b));
+  const speed = TUNE.flySpeed * (me.files.some((f, i) => f.kind === 'engine' && me.files[i - 1]?.kind === 'clock') ? 2 : 1);
+  const found: { at: [number, number]; v: number }[] = [];
+  for (const b of goods) {
+    const gap = HULLS[b.hull].r + HULLS[me.hull].r + 0.35;
+    for (let k = 0; k < 8; k++) {
+      const p = flyPoint(s, b.x + Math.cos((k * Math.PI) / 4) * gap, b.z + Math.sin((k * Math.PI) / 4) * gap);
+      if (p.dist < 0.5) continue;
+      const ux = (p.x - me.x) / p.dist, uz = (p.z - me.z) / p.dist;
+      let n = 0;
+      for (const o of goods) {
+        const along = Math.max(0, Math.min(p.dist, (o.x - me.x) * ux + (o.z - me.z) * uz));
+        if (Math.hypot(o.x - me.x - ux * along, o.z - me.z - uz * along) <= HULLS[o.hull].r + HULLS[me.hull].r + TUNE.scoop) n++;
+      }
+      if (n) found.push({ at: [p.x, p.z], v: Math.min(n, me.slots - me.files.length) / Math.ceil(p.dist / speed) - p.dist * 0.001 });
+    }
+  }
+  return found.sort((a, b) => b.v - a.v).slice(0, 3).map((f) => f.at);
+}
+
 export function actions(s: State): Action[] {
   const out: Action[] = [];
   const me = bodyById(s, s.youBody);
@@ -105,12 +130,13 @@ export function actions(s: State): Action[] {
   }
   if (has(me, 'engine')) {
     for (const [x, z] of hidingPlaces(s, me)) out.push({ type: 'fly', x, z });
+    if (me.files.length < me.slots) for (const [x, z] of harvests(s, me)) out.push({ type: 'fly', x, z });
   }
   out.push({ type: 'wait', beats: 1 }, { type: 'wait', beats: 2 });
   return out.filter((a) => check(s, a).ok);
 }
 
-export interface Policy { name: string; pick(s: State): Action }
+export interface Policy { name: string; pick(s: State): Action; filter?: Filter }
 
 /** How a position looks a few beats from now if nobody touches it: the cheapest honest judge of a move. */
 const outlook = (s: State, beats: number): number => worth(resolve(s, { type: 'wait', beats }));
@@ -183,9 +209,15 @@ export function human(skill: Skill, seed: number, filter: Filter = () => true): 
   // Two dice make a hump: small misjudgements are common, wild ones rare.
   const wobble = (): number => (rng.next() + rng.next() - 1) * skill.noise;
   // The filter comes last: somebody who refuses to fly has no extra attention for everything else.
-  const minded = (s: State): Action[] => rng.shuffle(actions(s).filter((a) => a.type !== 'wait')).slice(0, rng.int(...skill.sees)).filter((a) => filter(s, a));
+  // Where to fly your own ship always crosses their mind, a few places beside whatever else they notice: goods and cover
+  // are the big things on the field.
+  const minded = (s: State): Action[] => {
+    const all = rng.shuffle(actions(s).filter((a) => a.type !== 'wait'));
+    const flights = all.filter((a) => a.type === 'fly').slice(0, 4);
+    return [...flights, ...all.filter((a) => a.type !== 'fly').slice(0, rng.int(...skill.sees))].filter((a) => filter(s, a));
+  };
   return {
-    name: skill.name,
+    name: skill.name, filter,
     pick(s) {
       const look = rng.next() < skill.misses ? 0 : skill.look;
       const judge = (from: State, a: Action, spent: number): { a: Action; s: State; v: number; spent: number } => {
@@ -215,19 +247,20 @@ export function human(skill: Skill, seed: number, filter: Filter = () => true): 
 export interface Report { over: 'dead' | 'jumped'; moves: number; beats: number; crew: number; freed: number; files: number; depth: number; undos: number; log: Action[]; combos: string[]; end: State }
 
 /** With nothing left to fear, people fill their pockets while it is still free: the best file per beat, into any free slot. */
-function pickLoot(s: State, until: number): Action | null {
+function pickLoot(s: State, until: number, filter: Filter): Action | null {
   const me = bodyById(s, s.youBody)!;
   if (me.files.length >= me.slots) return null;
-  let best: Action | null = null, bestV = 0;
+  let best: Action | null = null, bestV = 1;         // two and a half beats are a percent of the bar: scraps are not worth it
+  const weigh = (f: FileInst, a: Action): void => {
+    const beats = cost(s, a);
+    if (f.kind === 'bomb' || f.kind === 'mass' || f.kind === 'lock' || s.tick + beats * BEAT > until || !filter(s, a)) return;
+    const v = FILE_WORTH[f.kind] / beats;
+    if (v > bestV) { bestV = v; best = a; }
+  };
   for (const b of s.bodies) {
     if (b.id === me.id || b.freed) continue;             // what freed ships carry comes along by itself
-    for (const f of b.files) {
-      const a: Action = { type: 'move', file: f.id, to: me.id, index: 0 };
-      const beats = cost(s, a);
-      if (f.kind === 'bomb' || f.kind === 'mass' || f.kind === 'lock' || s.tick + beats * BEAT > until) continue;
-      const v = FILE_WORTH[f.kind] / beats;
-      if (v > bestV) { bestV = v; best = a; }
-    }
+    for (const f of b.files) weigh(f, { type: 'move', file: f.id, to: me.id, index: 0 });
+    if (scoopable(s, b)) weigh(b.files[0]!, { type: 'fly', x: b.x, z: b.z });
   }
   return best;
 }
@@ -243,7 +276,7 @@ export function play(s0: State, p: Policy, maxBeats = 45): Report {
     if (s.over) break;
     const lit = s.tick >= s.gateAt;
     const whites = s.bodies.some(isWhite);
-    const loot = p.name !== 'idle' && !hostileLeft(s) ? pickLoot(s, s0.gateAt) : null;
+    const loot = p.name !== 'idle' && !s.entry && !hostileLeft(s) ? pickLoot(s, s0.gateAt, p.filter ?? (() => true)) : null;
     if (lit && !loot && (!whites || stale >= 2 || s.tick > maxBeats * BEAT)) { start(s, { type: 'jump' }); break; }
     const a = loot ?? p.pick(s);
     if (lit && a.type === 'wait') stale++;

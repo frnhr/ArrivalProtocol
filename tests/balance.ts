@@ -1,8 +1,9 @@
 // The balance tables. Not a test: run by hand after touching files.ts or encounters.ts.
-//   npx tsx tests/balance.ts runs   novice,average,expert 40 [from]     whole runs
+//   npx tsx tests/balance.ts runs   novice,average,expert 40 [from] [mule|dart|ambulance|beta1..3]   whole runs
 //   npx tsx tests/balance.ts levels idle,average fight,swarm 1,5,9 20    one battle, with the kit a run brings there
 //   npx tsx tests/balance.ts tricks 40                                   one-trick players against the same skill
 //   npx tsx tests/balance.ts without 100                                 the same boards without flying, aiming, ...
+//   npx tsx tests/balance.ts entry  20                                   the way down, by what you bring
 //   npx tsx tests/balance.ts loot   60                                   what each file in the loot pool is worth
 import { human, idle, play, SKILLS, type Filter, type Policy, type Report, type Skill } from '../src/sim/bots';
 import { cloneState, findFile, isWhite, resolve } from '../src/sim/step';
@@ -45,8 +46,10 @@ function verbs(r: Report, s0: State): string[] {
         const dest = a.type === 'drop' ? 'space' : to!.id === src.body.id ? 'reorder' : to!.id === s.youBody ? 'me' : isWhite(to!) ? 'white' : to!.freed ? 'freed' : to!.hull;
         out.push(`${src.file.kind}:${from}>${dest}`);
       }
-    } else if (a.type !== 'wait') out.push(a.type);
-    s = resolve(s, a);
+    } else if (a.type !== 'wait' && a.type !== 'fly') out.push(a.type);
+    const after = resolve(s, a);
+    if (a.type === 'fly') out.push(after.events.some((e) => e.k === 'steal' && e.scoop) ? 'fly-and-scoop' : 'fly');
+    s = after;
   }
   return out;
 }
@@ -68,9 +71,9 @@ function family(verb: string): string {
 
 const [mode, ...args] = process.argv.slice(2);
 
-function runs(label: string, skill: Skill, n: number, from: number, filter?: Filter): void {
+function runs(label: string, skill: Skill, n: number, from: number, filter?: Filter, how = ''): void {
   const t = Date.now();
-  const all = Array.from({ length: n }, (_, i) => playRun(`balance-${from + i}`, skill, filter ? { filter } : {}));
+  const all = Array.from({ length: n }, (_, i) => playRun(`balance-${from + i}`, skill, { ...(filter ? { filter } : {}), ...(how.startsWith('beta') ? { beta: Number(how.slice(4)) } : how ? { start: how } : {}) }));
   const legs = all.flatMap((r) => r.legs);
   console.log(`${label.padEnd(11)} won ${pct(all.filter((r) => r.won).length, n)}  systems ${mean(all.map((r) => r.systems)).toFixed(1)}  people ${mean(all.map((r) => r.people)).toFixed(0)}`
     + `  bar ${mean(all.filter((r) => r.won).map((r) => r.install)).toFixed(0)}  moves ${mean(legs.map((l) => l.report.moves)).toFixed(1)}  beats ${mean(legs.map((l) => l.report.beats)).toFixed(1)}  ${((Date.now() - t) / n / 1000).toFixed(1)}s/run`);
@@ -89,8 +92,8 @@ function runs(label: string, skill: Skill, n: number, from: number, filter?: Fil
 }
 
 if (mode === 'runs') {
-  const [names = 'novice,average', n = '20', from = '0'] = args;
-  for (const k of names.split(',') as (keyof typeof SKILLS)[]) runs(k, SKILLS[k], Number(n), Number(from));
+  const [names = 'novice,average', n = '20', from = '0', how = ''] = args;
+  for (const k of names.split(',') as (keyof typeof SKILLS)[]) runs(k, SKILLS[k], Number(n), Number(from), undefined, how);
 } else if (mode === 'tricks') {
   const [n = '30', who = Object.keys(TRICKS).join(','), skill = 'average', from = '0'] = args;
   for (const k of who.split(',')) runs(k, SKILLS[skill as keyof typeof SKILLS], Number(n), Number(from), TRICKS[k]!);
@@ -121,6 +124,20 @@ if (mode === 'runs') {
       human(SKILLS.average, i, TRICKS[k]!)));
     console.log(`${kind.padEnd(6)} ${k.padEnd(11)} dead ${pct(rs.filter((r) => r.over === 'dead').length, rs.length)}  files left ${mean(rs.map((r) => r.files)).toFixed(1)}  freed ${mean(rs.map((r) => r.freed)).toFixed(1)}  flights ${mean(rs.map((r) => r.log.filter((a) => a.type === 'fly').length)).toFixed(1)}`);
   }
+} else if (mode === 'entry') {
+  // Alone, with these files, from the first burn to the gate.
+  const [n = '20'] = args;
+  const kits: [HullKind, FileKind[]][] = [
+    ['tug', ['engine', 'you']], ['tug', ['plate', 'plate', 'plate', 'engine', 'gun', 'you']], ['liner', ['plate', 'plate', 'plate', 'plate', 'engine', 'gun', 'you']],
+    ['carrier', ['plate', 'plate', 'plate', 'plate', 'plate', 'plate', 'shield', 'engine', 'you']],
+    ['server', ['plate', 'plate', 'plate', 'plate', 'plate', 'plate', 'plate', 'clock', 'shield', 'engine', 'you']],
+  ];
+  const who: [string, (i: number) => Policy][] = [['idle', () => idle], ...(['novice', 'average', 'expert'] as const).map((k): [string, (i: number) => Policy] => [k, (i) => human(SKILLS[k], i)]),
+    ['average, never flies', (i) => human(SKILLS.average, i, TRICKS.neverFly!)]];
+  for (const [hull, files] of kits) console.log(`${`${hull} with ${files.length} files`.padEnd(21)} alive: ${who.map(([name, bot]) => {
+    const alive = Array.from({ length: Number(n) }, (_, i) => play(encounter({ kind: 'entry', level: 9, seed: 9000 + i * 77 }, [{ hull, name: 'YOU', files, crew: 0 }], []), bot(i + 1))).filter((q) => q.over !== 'dead').length;
+    return `${name} ${pct(alive, Number(n)).trim()}`;
+  }).join(', ')}`);
 } else if (mode === 'loot') {
   // The same boards twice, with the file aboard and with a plate in its place; and how often that changes anything.
   const [n = '60', which = LOOT.join(',')] = args;
@@ -142,4 +159,4 @@ if (mode === 'runs') {
     const line = (q: typeof has): string => `alive ${pct(q.alive, Number(n))} freed ${(q.freed / Number(n)).toFixed(2)} files ${(q.files / Number(n)).toFixed(2)}`;
     console.log(`${kind.padEnd(8)} ${line(has)}   a plate instead: ${line(not)}   battles that end differently ${pct(differs, Number(n))}`);
   }
-} else throw new Error('balance.ts runs | levels | tricks | without | loot');
+} else throw new Error('balance.ts runs | levels | tricks | without | entry | loot');

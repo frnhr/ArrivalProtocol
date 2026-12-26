@@ -1,5 +1,5 @@
 import { BEAT } from './files';
-import { check, cloneState, start, tick, type Refusal } from './step';
+import { check, cloneState, findFile, isWhite, start, tick, type Refusal } from './step';
 import type { Action, Event, State } from './types';
 
 /** What the world will look like if you let go now. Computed with the real rules, so it is never wrong. */
@@ -12,7 +12,7 @@ export interface Preview {
   touching: number | null;         // the white ship it disturbs
   end: State;                      // the state when the action ends
   events: { at: number; event: Event }[];   // `at` in ticks from now, up to `horizon`
-  horizon: number;                 // ticks simulated (the action, then two beats more)
+  horizon: number;                 // ticks simulated: the action, two beats more, and a fuse it lights to its end
   tracks: Map<number, { x: number; z: number }[]>;  // where moving bodies go, one point per half beat
   burns: Map<number, number>;      // file id -> ticks from now at which it burns or is eaten
   takes: Map<number, number>;      // file id -> ticks from now at which a hook hauls it away
@@ -37,7 +37,9 @@ export function preview(s: State, action: Action): Preview {
   start(w, action);
   const from = new Map(s.bodies.map((b) => [b.id, { x: b.x, z: b.z }]));
   const total = c.cost.dig + c.cost.left + PREVIEW_AFTER * BEAT;
-  for (let i = 0; i < total && !w.over; i++) {
+  let fuse: number | null = null;                        // the bomb this action lights: what it does is the point of the move
+  const burning = (): boolean => { const f = fuse === null ? null : findFile(w, fuse); return f !== null && f.file.t > 0 && isWhite(f.body); };
+  for (let i = 0; (i < total || burning()) && !w.over; i++) {
     if (!w.act) {
       if (p.end === s) p.end = cloneState(w);
       start(w, { type: 'wait', beats: PREVIEW_AFTER });
@@ -49,6 +51,7 @@ export function preview(s: State, action: Action): Preview {
       if ((event.k === 'burn' || event.k === 'eaten') && !p.burns.has(event.file)) p.burns.set(event.file, i + 1);
       if (event.k === 'steal') { const m = event.scoop ? p.scoops : p.takes; if (!m.has(event.file)) m.set(event.file, i + 1); }
       if ((event.k === 'shatter' || event.k === 'fall') && !p.deaths.has(event.body)) p.deaths.set(event.body, i + 1);
+      if (event.k === 'lit') fuse = event.file;
       if (event.k === 'dead') p.dead = true;
     }
     w.events = [];

@@ -1,9 +1,11 @@
 // The rules in DESIGN.md, one small board at a time.
 import assert from 'node:assert/strict';
 import { BEAT, FILES, TUNE } from '../src/sim/files';
+import { opener } from '../src/sim/encounters';
 import { preview } from '../src/sim/preview';
-import { bodyById, canUndo, check, cloneState, flareVictims, flyPoint, has, isWhite, start, tick, undoTo } from '../src/sim/step';
-import type { Action, FileKind, State } from '../src/sim/types';
+import { newRun } from '../src/sim/run';
+import { bodyById, canUndo, check, cloneState, flareVictims, flyPoint, has, isWhite, start, tick, typeName, undoTo } from '../src/sim/step';
+import type { Action, Body, FileKind, State } from '../src/sim/types';
 import { act, board, fileOf, gunship, kinds, me, only, other, runTests, scored, test, wait } from './kit';
 
 const beats = (s: State, a: Action): number => { const c = check(s, a); assert.ok(c.ok, c.ok ? '' : c.why); return (c.cost.dig + c.cost.left) / BEAT; };
@@ -329,7 +331,7 @@ test('the trace burns nothing unless the folder is full, and never you', () => {
   s.trace = TUNE.trace * BEAT - 1;
   s.bodies[1]!.files.forEach((f) => { f.t = 9999; });
   start(s, { type: 'rm', exe: -1, file: -1 });
-  s.act = { action: { type: 'wait', beats: 1 }, dig: 0, left: 10, total: 10, lifted: null, from: null, touching: other(s).id };
+  s.act = { action: { type: 'wait', beats: 1 }, dig: 0, left: 10, total: 10, lifted: null, from: null, touching: other(s).id, scooped: [] };
   tick(s);
   assert.equal(kinds(me(s)), 'update,you,plate,plate');
   assert.equal(s.over, null);
@@ -636,6 +638,208 @@ test('patches change what they say they change', () => {
   assert.equal(kinds(other(damp)), 'plate,plate,update');
   const cabin = board(['update', 'plate', 'plate', 'you'], [], { mods: { patches: ['cabin'] } });
   assert.equal(only(wait(cabin, 7), 'eaten').length, 2);
+});
+
+// ---------------------------------------------------------------- 13. the volley, the fuse, the scoop, the second act
+
+test('a borrowed arrow takes the whole volley, and is taken back after it', () => {
+  const s = board(['plate', 'plate', 'plate', 'you'], [
+    gunship({ files: ['gun', 'gun', 'gun', 'plate', 'update'] }), gunship({ files: ['plate', 'plate', 'plate', 'plate', 'update'], x: 8, z: 6 })]);
+  act(s, { type: 'aim', body: other(s).id, target: other(s, 1).id });
+  const list = wait(s, 3);
+  assert.equal(only(list, 'shot').filter((e) => e.to === other(s, 1).id).length, 3);
+  assert.equal(kinds(me(s)), 'plate,plate,plate,you', 'none of the three came your way');
+  assert.equal(other(s).target, s.youBody);
+});
+test('a bomb you plant in a white ship is lit, and goes off three beats later', () => {
+  const s = board(['bomb', 'plate', 'plate', 'you'], [gunship({ files: ['plate', 'plate', 'plate', 'update'] })]);
+  const bomb = fileOf(me(s), 'bomb');
+  const list = act(s, move(bomb, other(s).id));
+  assert.deepEqual(only(list, 'lit'), [{ k: 'lit', body: other(s).id, file: bomb }]);
+  assert.equal(other(s).files[0]!.t, TUNE.fuse * BEAT);
+  wait(s, TUNE.fuse - 1);
+  assert.equal(other(s).files[0]!.t, BEAT, 'the fuse is there to be read');
+  assert.equal(only(wait(s, 1), 'boom').length, 1);
+  assert.equal(kinds(other(s)), 'plate,update');
+  assert.equal(scored(s, 'trojan'), 1);
+});
+test('a fuse stops for sleep.exe and dies with the update', () => {
+  const s = board(['bomb', 'sleep', 'plate', 'you'], [gunship({ files: ['plate', 'plate', 'plate', 'update'] })]);
+  act(s, move(fileOf(me(s), 'bomb'), other(s).id));
+  const list = act(s, { type: 'sleep', exe: fileOf(me(s), 'sleep'), body: other(s).id });
+  assert.deepEqual(only(list, 'sleep'), [{ k: 'sleep', body: other(s).id }]);
+  const left = other(s).files[0]!.t;
+  assert.equal(only(wait(s, TUNE.sleep - 1), 'boom').length, 0);
+  assert.ok(left - other(s).files[0]!.t <= 1, 'asleep: the fuse waits');
+  wait(s, 4);
+  assert.equal(scored(s, 'trojan'), 1, 'awake: it burns on');
+
+  const d = board(['bomb', 'plate', 'you'], [gunship({ files: ['update'] })]);
+  act(d, move(fileOf(me(d), 'bomb'), other(d).id));
+  act(d, move(fileOf(other(d), 'update'), d.youBody));
+  assert.ok(other(d).freed);
+  assert.equal(only(wait(d, 6), 'boom').length, 0, 'the crew pinched it out');
+  // A bomb that was in the ship before you came, or that lies in a ship nobody flies, is just a file.
+  const n = board(['bomb', 'plate', 'you'], [{ hull: 'tug', files: ['plate'] }, gunship({ files: ['bomb', 'plate', 'update'], x: 12 })]);
+  assert.equal(only(act(n, move(fileOf(me(n), 'bomb'), other(n).id)), 'lit').length, 0);
+  assert.equal(only(wait(n, 8), 'boom').length, 0);
+});
+test('the preview runs on until the fuse it lights has burnt down, and not longer', () => {
+  const s = board(['bomb', 'plate', 'plate', 'you'], [gunship({ files: ['plate', 'plate', 'plate', 'update'] }), { hull: 'tug', files: ['plate'], x: 0, z: 6 }]);
+  const lit = preview(s, move(fileOf(me(s), 'bomb'), other(s).id));
+  assert.equal(lit.events.filter((e) => e.event.k === 'boom').length, 1);
+  assert.equal(lit.horizon, lit.beats * BEAT + TUNE.fuse * BEAT);
+  const not = preview(s, move(fileOf(me(s), 'bomb'), other(s, 1).id));
+  assert.equal(not.horizon, not.beats * BEAT + 2 * BEAT, 'nothing lit: as ever');
+});
+test('fly past it and it is yours: one file from each, on top, never an update, never more than fits', () => {
+  const s = board(['plate', 'engine', 'you'], [
+    { hull: 'rock', files: ['bomb', 'plate'], x: -6, z: 2 }, { hull: 'loose', files: ['gun'], x: -3, z: 1.6 }, { hull: 'loose', files: ['update'], x: -4, z: -1.6 },
+    { hull: 'tug', name: 'WRECK', files: ['shield'], x: 0, z: 2.4 }, gunship({ x: 14, z: -7, files: ['plate', 'update'] })]);
+  const a: Action = { type: 'fly', x: 0, z: 0 };
+  const told = preview(s, a);
+  const list = act(s, a);
+  const got = only(list, 'steal').filter((e) => e.scoop);
+  assert.deepEqual(got.map((e) => e.kind), ['bomb', 'gun', 'shield']);
+  assert.equal(kinds(me(s)), 'shield,gun,bomb,plate,engine,you');
+  assert.ok(me(s).bubbleDown > 0, 'a scooped shield starts like any other: bubble down');
+  assert.deepEqual([...told.scoops.keys()], got.map((e) => e.file), 'the preview rings them');
+  assert.ok(!s.bodies.some((b) => b.hull === 'loose' && b.files[0]!.kind === 'gun'));
+  act(s, { type: 'fly', x: -10, z: 0 });
+  assert.equal(me(s).files.length, 6, 'full: nothing more comes aboard');
+});
+test('a flight takes one file from each body, however long it stays beside it', () => {
+  const s = board(['engine', 'you'], [{ hull: 'rock', files: ['plate', 'plate'], x: 0, z: 2.6 }, gunship({ x: 14, z: -7, files: ['plate', 'update'] })]);
+  act(s, { type: 'fly', x: 3, z: 0 });
+  assert.equal(kinds(me(s)), 'plate,engine,you');
+});
+test('the second act comes at once when nobody armed is left, with time to look up', () => {
+  const late = [{ at: 200, eager: true, bodies: [{ hull: 'lancer' as const, files: ['gun', 'update'] as FileKind[], x: 12, z: 5 }] }];
+  const s = board(['plate', 'plate', 'plate', 'plate', 'you'], [gunship()], { waves: late });
+  wait(s, 1);
+  assert.equal(s.waves[0]!.at, 200, 'the first one is still at it');
+  start(s, move(fileOf(other(s), 'gun'), s.youBody));
+  while (!s.act!.lifted) tick(s);
+  tick(s);
+  assert.ok(s.waves[0]!.at <= s.tick + TUNE.rush * BEAT, 'disarmed is as good as gone');
+  assert.ok(s.waves[0]!.at >= s.tick + TUNE.rush * BEAT - 1);
+  while (s.act) tick(s);
+  wait(s, TUNE.rush);
+  assert.equal(s.waves.length, 0);
+  assert.ok(s.bodies.some((b) => b.files.some((f) => f.kind === 'gun') && isWhite(b)));
+});
+
+// ---------------------------------------------------------------- 14. names, people, and who killed you
+
+test('everybody has a name of their own, once and for good', () => {
+  const twin = (z: number) => gunship({ name: 'TWIN', files: ['plate', 'update'], z });
+  const s = board(['rm', 'rm', 'you'], [twin(-5), twin(0), twin(5)], { waves: [{ at: 60, bodies: [{ hull: 'lancer', name: 'TWIN', files: ['update'], x: 12, z: 0 }] }] });
+  const names = (): string[] => s.bodies.slice(1).map((b) => b.name);
+  assert.deepEqual(names(), ['TWIN', 'TWIN 2', 'TWIN 3']);
+  assert.equal(typeName(other(s, 2)), 'TWIN');
+  s.bodies = s.bodies.filter((b) => b.name !== 'TWIN 2');
+  wait(s, 6);
+  assert.deepEqual(names(), ['TWIN', 'TWIN 3', 'TWIN 2'], 'nobody is renumbered; the newcomer takes the free one');
+  // A ship that follows you keeps the number it came with.
+  const next = board(['you'], [gunship({ name: 'TWIN 2', freed: true, files: ['gun'] }), twin(5)]);
+  assert.deepEqual(next.bodies.slice(1).map((b) => b.name), ['TWIN 2', 'TWIN']);
+});
+test('people are lost with their ship, whichever side flew it, and only once', () => {
+  const s = board(['plate', 'gun', 'you'], [
+    { hull: 'rock', files: ['bomb'], x: 6 }, gunship({ files: ['update'], crew: 90, x: 8 }), { hull: 'liner', files: ['plate'], crew: 400, freed: true, x: 0, z: 7, ttl: 5 }]);
+  act(s, { type: 'aim', body: s.youBody, target: other(s).id });
+  // The first hit of the blast frees the ship, the second breaks it up. That is no rescue.
+  const list = wait(s, 7);
+  assert.deepEqual(only(list, 'lost').map((e) => e.crew).sort(), [400, 90]);
+  assert.equal(only(list, 'freed').length, 0);
+  assert.equal(s.lost, 490);
+});
+test('the last thing that hurt your ship gets the blame', () => {
+  const blame = (s: State, beats: number): string | null => { wait(s, beats); assert.equal(s.over, 'dead'); return s.killer; };
+  assert.equal(blame(board(['you'], [gunship()]), 3), 'LANCER / gun.sys');
+  assert.equal(blame(board(['you'], [{ hull: 'missile', files: ['engine'], x: -7 }]), 3), 'MISSILE / engine.sys');
+  assert.equal(blame(board(['you'], [], { flare: { period: 40, next: 10, dx: 0, dz: -1 } }), 1), 'the sun');
+  assert.equal(blame(board(['you'], [], { entry: { next: 10, period: 40, min: 10 } }), 1), 're-entry');
+  assert.equal(blame(board(['update', 'you'], [gunship({ files: ['plate', 'update'] })]), 4), `TUG / ${FILES.update.name}`);
+  const b = board(['gun', 'you'], [{ hull: 'rock', files: ['bomb'], x: -7 }, gunship({ files: ['plate', 'update'], x: 12, z: 6 })]);
+  act(b, { type: 'aim', body: b.youBody, target: other(b).id });
+  assert.equal(blame(b, 3), 'ROCK / bomb.sys');
+});
+
+// ---------------------------------------------------------------- 15. what used to go wrong
+
+test('a file you are placing keeps its neighbours, whatever burns above it meanwhile', () => {
+  const s = board(['plate', 'plate', 'gun', 'you'], [gunship({ files: ['plate', 'gun', 'plate', 'update'] }), { hull: 'tug', files: ['launcher'], x: -8, z: 5 }]);
+  wait(s, 2);
+  const order = move(fileOf(other(s, 1), 'launcher'), s.youBody, 2);
+  act(s, order);
+  assert.equal(kinds(me(s)), 'plate,launcher,gun,you', 'still right above the gun');
+  assert.equal(order.type === 'move' && order.index, 2, 'the order you gave is not edited');
+});
+test('guns that nobody turned by hand look for a target they can hit', () => {
+  const s = board(['plate', 'plate', 'gun', 'you'], [gunship({ x: 4, files: ['plate', 'update'] }), gunship({ x: 8, z: 7, files: ['plate', 'update'] }), { hull: 'rock', files: ['plate', 'plate'], x: -3 }]);
+  assert.equal(me(s).target, other(s, 1).id, 'the nearer one is behind a rock');
+  act(s, { type: 'aim', body: s.youBody, target: other(s).id });
+  wait(s, 2);
+  assert.equal(me(s).target, other(s).id, 'but your own word stands');
+});
+test('a rock that burns its last file, a link, is gone', () => {
+  const s = board(['gun', 'plate', 'plate', 'you'], [{ hull: 'rock', files: ['link'], x: 0 }, gunship({ files: ['plate', 'plate', 'plate', 'update'], x: 6, z: 6 })]);
+  const rock = other(s), foe = other(s, 1);
+  rock.target = foe.id;
+  act(s, { type: 'aim', body: s.youBody, target: rock.id });
+  wait(s, 8);
+  assert.ok(!s.bodies.includes(rock));
+});
+test('your place is kept while you are in the beam: a forge does not print into it', () => {
+  const s = board(['plate', 'forge', 'plate', 'plate', 'plate', 'you'], [gunship({ files: ['plate', 'update'] })]);
+  assert.equal(me(s).files.length, me(s).slots);
+  me(s).files[1]!.t = 5;
+  const list = act(s, move(fileOf(me(s), 'you'), s.youBody, 0));
+  assert.equal(only(list, 'refused').length + only(list, 'dead').length, 0);
+  assert.equal(kinds(me(s)), 'you,plate,forge,plate,plate,plate');
+});
+test('undo of a move that copied the undo.exe spends the one it was copied from', () => {
+  const s = board(['plate', 'you'], [gunship({ files: ['plate', 'plate', 'plate', 'plate', 'update'] }), { hull: 'tug', files: ['copy', 'undo'], x: -8, z: 5 }]);
+  const before = cloneState(s);
+  act(s, move(fileOf(other(s, 1), 'undo'), s.youBody));
+  assert.ok(canUndo(before, s));
+  assert.equal(kinds(other(undoTo(before, s), 1)), 'copy');
+});
+
+// ---------------------------------------------------------------- 16. the first battle ever played
+
+test('the opener: the ghost move pays, waiting kills, and most first moves are not a skull', () => {
+  const open = (): State => opener(newRun('first', '1.0').fleet);
+  const named = (s: State, hull: string): Body => s.bodies.find((b) => b.hull === hull)!;
+  const idle = open();
+  wait(idle, 12);
+  assert.equal(idle.over, 'dead');
+  assert.ok(idle.tick >= 8 * BEAT && idle.tick <= 10 * BEAT, `doing nothing kills at beat ${idle.tick / BEAT}`);
+
+  const s = open(), ghost = move(fileOf(named(s, 'missile'), 'bomb'), named(s, 'lancer').id);
+  assert.ok(preview(s, ghost).events.some((e) => e.event.k === 'boom'), 'the preview shows what the bomb is for');
+  act(s, ghost);
+  const list = wait(s, 20);
+  assert.equal(scored(s, 'trojan'), 1);
+  assert.equal(only(list, 'dead').length, 0);
+  const lancer = named(s, 'lancer');
+  assert.equal(kinds(lancer), 'update', 'and leaves the LANCER one pull from freedom');
+  act(s, { type: 'drop', file: fileOf(lancer, 'update'), x: 4, z: -7 });
+  assert.ok(lancer.freed);
+
+  let all = 0, skulls = 0;
+  const first = open(), mine = me(first);
+  const spots = [{ x: -10, z: 6 }, { x: -10, z: -7 }, { x: 0, z: 7 }];
+  const tries: Action[] = spots.map((p) => ({ type: 'fly', ...p }));
+  for (const b of first.bodies) for (const t of first.bodies) if (b !== t) {
+    tries.push({ type: 'aim', body: b.id, target: t.id });
+    for (const f of b.files) for (const index of t === mine ? [0, t.files.length - 1] : [0]) tries.push({ type: 'move', file: f.id, to: t.id, index });
+  }
+  for (const b of first.bodies) for (const f of b.files) for (const p of spots) tries.push({ type: 'drop', file: f.id, ...p });
+  for (const a of tries) { const p = preview(first, a); if (p.ok) { all++; if (p.dead) skulls++; } }
+  assert.ok(all > 60, `${all} first moves tried`);
+  assert.ok(skulls * 2 <= all, `${skulls} of ${all} first moves show a skull`);
 });
 
 // ---------------------------------------------------------------- determinism and the preview

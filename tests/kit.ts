@@ -50,11 +50,13 @@ export function wait(s: State, beats: number): Event[] {
 
 /** What must hold after every single tick of any battle. */
 export function invariants(s: State): void {
-  const ids = new Set<number>();
+  const ids = new Set<number>(), names = new Set<string>();
   const id = (n: number): void => { assert.ok(!ids.has(n), `id ${n} used twice`); assert.ok(n < s.nextId, `id ${n} from the future`); ids.add(n); };
   let yous = 0;
   for (const b of s.bodies) {
     id(b.id);
+    if (b.hull !== 'loose') { assert.ok(!names.has(b.name), `two bodies are called ${b.name}`); names.add(b.name); }   // a floating file is called what it is
+    assert.ok(b.crew >= 0, `${b.name} has people or none`);
     assert.ok(b.files.length <= b.slots, `${b.name} holds ${b.files.length}/${b.slots}`);
     assert.ok(b.files.length > 0 || isShip(b), `an empty ${b.hull} is gone`);
     assert.ok(Number.isFinite(b.x) && Number.isFinite(b.z) && Math.abs(b.x) < 40 && Math.abs(b.z) < 40, `${b.name} is at ${b.x},${b.z}`);
@@ -69,7 +71,7 @@ export function invariants(s: State): void {
     }
   }
   if (s.act?.lifted) { id(s.act.lifted.id); if (s.act.lifted.kind === 'you') yous++; }
-  if (s.over === 'dead') assert.equal(yous, 0, 'dead: you are gone');
+  if (s.over === 'dead') { assert.equal(yous, 0, 'dead: you are gone'); assert.ok(s.killer, 'something killed you'); }
   else { assert.equal(yous, 1, `one you, not ${yous}`); assert.ok(me(s), 'youBody exists'); }
   assert.ok(s.trace >= 0 && Number.isFinite(s.trace), 'trace');
 }
@@ -79,13 +81,17 @@ export function saneEvents(list: Event[], before: State, after: State): void {
   const known = (n: number): boolean => n === -1 || n < after.nextId;
   const bodies = new Set([...before.bodies, ...after.bodies].map((b) => b.id));
   for (const e of list) if (e.k === 'spawn') bodies.add(e.body);
-  let dead = 0;
+  let dead = 0, lost = 0;
+  const gone = new Set<number>();
   for (const e of list) {
     if (e.k === 'dead') dead++;
+    if (e.k === 'lost') { lost += e.crew; assert.ok(e.crew > 0 && !gone.has(e.body), 'a crew dies once'); gone.add(e.body); }
     if ('body' in e && e.k !== 'combo') assert.ok(bodies.has(e.body), `${e.k} speaks of body ${e.body}`);
     if ('file' in e) assert.ok(known(e.file), `${e.k} speaks of file ${e.file}`);
     if ('x' in e) assert.ok(Number.isFinite(e.x) && Number.isFinite(e.z), `${e.k} has a place`);
   }
+  assert.ok(!list.some((e) => e.k === 'freed' && gone.has(e.body)), 'nobody is told of a rescue that ended in the same bang');
+  assert.equal(after.lost - before.lost, lost, 'the lost are counted');
   assert.ok(dead <= 1, 'you die once');
   assert.equal(dead === 1, after.over === 'dead' && before.over !== 'dead', 'the dead event comes with the death');
 }

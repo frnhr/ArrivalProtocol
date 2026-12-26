@@ -1,5 +1,5 @@
 import { BEAT, FILES, HULLS } from './files';
-import { encounter, gateBeats, LOOT, type BossId, type NodeKind, type NodeSpec, type Ship } from './encounters';
+import { encounter, LOOT, type BossId, type NodeKind, type NodeSpec, type Ship } from './encounters';
 import { hashSeed, makeRng } from './rng';
 import { has, isShip } from './step';
 import type { ComboId, FileKind, HullKind, PatchId, State } from './types';
@@ -44,7 +44,7 @@ export const REGION_OF = (col: number): number => (col >= 12 ? 3 : Math.floor(co
 export const REGIONS = ['TIDEWATER', 'CINDER REACH', 'THE LONG COLD', 'ARRIVAL'] as const;
 
 const BOSS_AT: Record<number, BossId> = { 3: 'carrier', 7: 'foundry', 11: 'server' };
-const LEVEL_AT = [1, 2, 3, 3, 4, 5, 6, 6, 7, 8, 9, 9, 9];
+const LEVEL_AT = [1, 1, 2, 3, 4, 5, 5, 6, 7, 8, 8, 9, 9];   // the second fight is still a beginner's
 const NAMES = ['Orrin', 'Vesper', 'Kestrel', 'Halcyon', 'Ares', 'Lumen', 'Tarn', 'Marrow', 'Ilex', 'Cobalt', 'Sable', 'Juno', 'Petrel',
   'Anvil', 'Quill', 'Mistral', 'Onyx', 'Bracken', 'Calder', 'Dune', 'Ember', 'Fathom', 'Gale', 'Hollow', 'Iris', 'Jetty', 'Kiln', 'Lark', 'Moss', 'Nadir', 'Opal'];
 
@@ -56,6 +56,9 @@ export const STARTS: { id: string; name: string; hull: HullKind; files: FileKind
 ];
 export const BASE_UNLOCKED: FileKind[] = ['clock', 'rm', 'zip', 'engine', 'shield', 'sleep', 'undo'];
 export const UNLOCKABLE: FileKind[] = LOOT.filter((k) => !BASE_UNLOCKED.includes(k));
+
+/** Levels added to a column: the middle region at the first step, everything from the second. */
+const harder = (beta: number, col: number): number => (beta > 1 || (beta === 1 && col >= 4 && col <= 7) ? 1 : 0);
 
 export function newRun(seedText: string, version: string, opts: RunOpts = {}): Run {
   const { unlocked = BASE_UNLOCKED, start = 'tug', beta = 0, daily = null, fresh = null } = opts;
@@ -73,7 +76,7 @@ export function newRun(seedText: string, version: string, opts: RunOpts = {}): R
       const kind: NodeKind = col === 12 ? 'entry' : boss ? 'boss' : col === 0 ? 'fight' : col === 1 && special[row] === 'flare' ? 'fight' : special[row]!;
       list.push({
         id: nodes.length + list.length, col, row, rows, next: [], name: col === 12 ? 'Arrival' : names.pop() ?? `KX-${col}${row}`,
-        spec: { kind, level: Math.min(9, LEVEL_AT[col]! + (beta > 1 ? 1 : 0)), seed: hashSeed(`${seedText}/${col}/${row}`), ...(boss ? { boss } : {}) },
+        spec: { kind, level: Math.min(9, LEVEL_AT[col]! + harder(beta, col)), seed: hashSeed(`${seedText}/${col}/${row}`), ...(boss ? { boss } : {}) },
       });
     }
     nodes.push(...list);
@@ -83,7 +86,7 @@ export function newRun(seedText: string, version: string, opts: RunOpts = {}): R
     const here = cols[col]!, there = cols[col + 1]!;
     for (const n of here) {
       const at = here.length === 1 ? (there.length - 1) / 2 : (n.row / (here.length - 1)) * (there.length - 1);
-      for (const t of there) if (here.length === 1 || there.length === 1 || Math.abs(t.row - at) <= 0.75) n.next.push(t.id);
+      for (const t of there) if (here.length === 1 || there.length === 1 || Math.abs(t.row - at) <= 1) n.next.push(t.id);
     }
     for (const t of there) if (!here.some((n) => n.next.includes(t.id))) here[Math.min(here.length - 1, t.row)]!.next.push(t.id);
   }
@@ -103,12 +106,30 @@ export const nodeById = (run: Run, id: number): MapNode => {
 export const choices = (run: Run): MapNode[] =>
   run.at === null ? run.nodes.filter((n) => n.col === 0) : nodeById(run, run.at).next.map((id) => nodeById(run, id));
 
-/** The white front on the map: columns it has reached. A system behind it has extra company. */
-export const frontCol = (run: Run): number => (run.install / 100) * COLS - 1.5;
-export const overrun = (run: Run, n: MapNode): boolean => n.col <= frontCol(run) && n.spec.kind !== 'entry';
+/** Beats of battle for one percent of the bar. An ordinary battle takes about 18 beats and there are 13, so a clean run ends just short of 100. */
+const BEATS_PER_CENT = 2.5;
+/** What the bar will say if you jump at this tick of the battle you are in. Any battle, at any time: it never waits. */
+export const installAfter = (run: Run, tick: number): number =>
+  Math.min(100, run.install + Math.round((tick / BEAT / BEATS_PER_CENT) * (run.beta >= 3 ? 1.25 : 1)));
 
-export const openNode = (run: Run, n: MapNode): State =>
-  encounter({ ...n.spec, overrun: overrun(run, n) }, run.fleet, run.patches, run.unlocked);
+/** The white front on the map: columns it has reached. A clean run stays about one ahead of it; a system behind it has extra company. */
+export const frontCol = (run: Run): number => (run.install / 100) * 14 - 1;
+/** At 100% it is everywhere, Arrival included. */
+export const overrun = (run: Run, n: MapNode): boolean => run.install >= 100 || (n.col <= frontCol(run) && n.spec.kind !== 'entry');
+
+/** The newest of the files you unlocked, as long as there is more to unlock: wrecks and derelicts favour it. */
+const favourite = (run: Run): FileKind | undefined =>
+  run.unlocked.length < LOOT.length ? run.unlocked.filter((k) => UNLOCKABLE.includes(k)).at(-1) : undefined;
+const ordinary = (n: MapNode): boolean => !['boss', 'entry', 'derelict'].includes(n.spec.kind);
+
+export function openNode(run: Run, n: MapNode): State {
+  const favour = favourite(run);
+  const spec: NodeSpec = {
+    ...n.spec, overrun: overrun(run, n), everywhere: run.install >= 100,
+    ...(run.fresh && ordinary(n) ? { fresh: run.fresh } : {}), ...(favour ? { favour } : {}),
+  };
+  return encounter(spec, run.fleet, run.patches, run.unlocked, undefined, run.scouted);
+}
 
 export const people = (run: Run): number => run.safe + run.fleet.reduce((sum, f) => sum + f.crew, 0);
 
@@ -143,9 +164,9 @@ export const PATCH_EFFECT: Record<PatchId, string> = {
   gravity: 'mass.sys is locked',
 };
 
-/** The rival reads your habits: at 25, 50 and 75% it patches the combo you lean on most. */
+/** The rival reads your habits: at 25, 45 and 65% it patches the combo you lean on most. The last one still has a region to bite in. */
 export function nextPatch(run: Run): PatchId | null {
-  const due = [25, 50, 75].filter((p) => run.install >= p).length + (run.beta > 0 ? 1 : 0);
+  const due = [25, 45, 65].filter((p) => run.install >= p).length + (run.beta > 0 ? 1 : 0);
   if (run.patches.length >= due) return null;
   const count = new Map<PatchId, number>();
   for (const [id, n] of Object.entries(run.combos) as [ComboId, number][]) {
@@ -156,6 +177,16 @@ export function nextPatch(run: Run): PatchId | null {
   return top?.[0] ?? (Object.keys(PATCH_NOTES) as PatchId[]).find((p) => !run.patches.includes(p)) ?? null;
 }
 
+/** What each step above the normal game does, on top of the steps below it. */
+export const BETA_NOTES: readonly { note: string; effect: string }[] = [
+  { note: 'Missiles are now fixed before you break them.', effect: '2.0 starts one patch ahead, and region 2 is one level higher' },
+  { note: 'Improved onboarding: the difficult part starts sooner.', effect: 'every system is one level higher' },
+  { note: 'Installs faster on older ships.', effect: 'the bar fills a quarter faster' },
+];
+
+/** What the crew of a rescued boss builds into it for you: a pair that works together, the machine last. */
+const GIFTS: Record<BossId, FileKind[]> = { carrier: ['clock', 'launcher'], foundry: ['clock', 'forge'], server: ['shield', 'rail'] };
+
 /** Bank a won battle: the ship you are in, the freed ships that follow, everybody else sent ahead. */
 export function settle(run: Run, node: MapNode, s: State): Outcome {
   const before = people(run);
@@ -163,24 +194,33 @@ export function settle(run: Run, node: MapNode, s: State): Outcome {
   if (!me || s.over !== 'jumped') throw new Error('settle needs a battle you jumped out of');
   const others = s.bodies.filter((b) => b.id !== me.id && b.freed && isShip(b) && !has(b, 'update'));
   const rank = (files: FileKind[], slots: number): number => files.reduce((n, k) => n + FILES[k].size, 0) + slots * 0.5;
-  others.sort((a, b) => rank(b.files.map((f) => f.kind), b.slots) - rank(a.files.map((f) => f.kind), a.slots) || a.id - b.id);
-  const ship = (b: typeof me): Ship => ({ hull: b.hull, name: b.name, files: b.files.map((f) => f.kind), crew: b.crew });
+  // A boss you saved always follows: you fought for it, and its crew has something for you.
+  const { boss } = node.spec;
+  const prize = boss ? [me, ...others].find((b) => b.hull === boss && b.freed && !has(b, 'update')) : undefined;
+  const given = prize && boss ? GIFTS[boss].slice(-Math.max(1, prize.slots - prize.files.length)) : [];
+  const gift = prize && given.length && prize.files.length < prize.slots ? { ship: prize.name, files: given } : null;
+  others.sort((a, b) => Number(b === prize) - Number(a === prize) || rank(b.files.map((f) => f.kind), b.slots) - rank(a.files.map((f) => f.kind), a.slots) || a.id - b.id);
+  const ship = (b: typeof me): Ship => ({
+    hull: b.hull, name: b.name, files: [...(gift && b === prize ? gift.files : []), ...b.files.map((f) => f.kind)], crew: b.crew,
+  });
   run.fleet = [ship(me), ...others.slice(0, 2).map(ship)];
+  run.scouted = run.fleet.map((f) => ({ ...f, files: f.files.slice() }));
   for (const b of others.slice(2)) run.safe += b.crew;
   run.at = node.id;
   run.visited.push(node.id);
   run.beats += Math.round(s.tick / BEAT);
   run.battles++;
   for (const c of s.combos) run.combos[c] = (run.combos[c] ?? 0) + 1;
-  // Winning early is never punished: only beats past the gate's own time feed the bar.
-  const late = Math.max(0, Math.round((s.tick - Math.max(s.gateAt, gateBeats(node.spec) * BEAT)) / BEAT));
-  run.install = Math.min(100, run.install + (node.spec.kind === 'derelict' ? 4 : 6) + late);
-  const patch = nextPatch(run);
-  if (patch) run.patches.push(patch);
+  run.lost += s.lost;
+  if (ordinary(node)) run.fresh = null;                  // it was here, taken or not
+  run.install = installAfter(run, s.tick);
+  // On the way down there is nothing left to patch against. A long battle may cross two marks at once.
+  const patches: PatchId[] = [];
+  if (node.spec.kind !== 'entry') for (let p = nextPatch(run); p; p = nextPatch(run)) { run.patches.push(p); patches.push(p); }
   if (node.spec.kind === 'entry') { run.done = 'home'; run.safe = people(run); run.fleet = run.fleet.map((f) => ({ ...f, crew: 0 })); }
   return {
     freed: others.map((b, i) => ({ name: b.name, hull: b.hull, crew: b.crew, follows: i < 2 })),
-    people: people(run), gained: people(run) - before, beats: Math.round(s.tick / BEAT), combos: s.combos.slice(), patches: patch ? [patch] : [], lost: s.lost, gift: null, install: run.install,
+    people: people(run), gained: people(run) - before, beats: Math.round(s.tick / BEAT), combos: s.combos.slice(), patches, lost: s.lost, gift, install: run.install,
   };
 }
 

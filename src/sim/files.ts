@@ -24,7 +24,7 @@ export const FILES: Record<FileKind, FileDef> = {
   rail:     { name: 'rail.sys',     size: 4, cls: 'part', period: 5, blurb: 'Hits everything along the arrow.' },
   launcher: { name: 'launcher.sys', size: 4, cls: 'part', period: 6, blurb: 'Builds missiles.' },
   hook:     { name: 'hook.sys',     size: 3, cls: 'part', period: 4, blurb: "Steals the arrow target's top file." },
-  bomb:     { name: 'bomb.sys',     size: 2, cls: 'part', blurb: 'When it burns: two hits to everything near.' },
+  bomb:     { name: 'bomb.sys',     size: 2, cls: 'part', blurb: 'In their ship: blows in three beats. Two hits near.' },
   shield:   { name: 'shield.sys',   size: 3, cls: 'part', period: 5, blurb: 'A bubble. Stops one hit, and hands.' },
   forge:    { name: 'forge.sys',    size: 3, cls: 'part', period: 6, blurb: 'Prints a plate on top.' },
   mass:     { name: 'mass.sys',     size: 4, cls: 'part', blurb: 'Everything loose falls toward it.' },
@@ -67,6 +67,9 @@ export const TUNE = {
   missileSpeed: 2.4,               // units per beat: a missile crosses a normal gap in 6-7 beats, two or three moves
   boomR: 2.6,                      // reach beyond the other body's own radius is added by the check
   boomHits: 2,
+  fuse: 3,                         // beats a bomb you planted burns: time to get out of its reach, or to change your mind
+  scoop: 2,                        // how close past the edge of a thing your ship must fly to take its top file along
+  rush: 2,                         // beats a second wave takes to arrive once nobody armed is left: time to look up
   looseTtl: 12,                    // beats a file floats before it falls
   orphanTtl: 9,                    // beats a pilotless, engineless ship lasts in low orbit
   trace: 9,                        // beats of touching white ships until the update lands in your folder

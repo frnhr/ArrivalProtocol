@@ -26,28 +26,40 @@ and its program at once. Files are physical machines on the hull: steal the gun 
 
 1. Things do what their files do. No file, no function. A file in the beam is off and cannot be hit.
 2. Drag any file to any folder. On a white ship it lands on top. Drop it in open space and it floats there, still
-   working, for 12 beats, then it falls into the planet.
+   working, for 12 beats, then it falls into the planet. A **bomb** you put in a white ship is **lit**: it blows three
+   beats later, two hits on everything near. Pull the update out, or put the ship to sleep, and the fuse stops.
 3. The world moves only while you act. Hold SPACE to let it run.
 4. Taking a file costs its size, plus one beat for every file on top of it. Your own folder: no digging; a reorder is
    one beat. The file keeps working until it is dug out.
 5. A hit burns the **top** file. An empty ship that is hit shatters. If `you` burns, the run ends.
 6. Weapons, launchers and engines act along their ship's red arrow. Drag the arrowhead to move it (one beat plus digging).
-   A white ship takes its arrow back after every shot: a re-aim is borrowed, a theft is for good. Arrows on you follow
-   *you*, not your ship.
+   A white ship takes its arrow back after every volley, however many guns that was: a re-aim is borrowed, a theft is
+   for good. Arrows on you follow *you*, not your ship.
 7. Shots hit the first thing in their way: rocks, moons and other ships are cover. With an `engine` aboard, drag your
-   own ship to fly it.
-8. A bubble stops one hit and keeps your hands out, then takes five beats to come back.
+   own ship to fly it. **Fly close past** rocks, floating files and dead ships and each gives you its top file, no
+   digging.
+8. A bubble stops one hit and keeps your hands out, then takes five beats to come back. It does not stop re-entry.
 9. `update` makes its ship attack you. Pull it out and the windows turn amber: that ship is yours, and its guns turn on
    its old friends. Aboard *your* ship it eats the file under it every four beats.
 10. Touching a white ship runs a **trace**. After nine beats of touching, `update` lands on top of your folder.
 11. A program works on the file directly under it.
 12. The gate lights after about twenty beats, or when nothing white is left. Jump when you like. Freed ships come too:
     two follow you, the rest go ahead to Arrival.
+13. From the second level on a fight has a **second act**: a late ship, which comes at once when nobody armed is left.
+14. People die with their ship, whoever flew it. The dead are counted.
 
 A run is 12 systems in three regions, each ending in a boss, then **ENTRY**: the planet burns the top file off every
-ship on a quickening beat, and everything you stole is heat shield.
+ship on a quickening beat. No folder is deep enough to sit it out, so take heat shield from the rubble that falls past.
 
-2.0 patches your favourite trick at 25, 50 and 75%. Enemies have no scripts and no stats: each is a row of files.
+**The bar is the clock.** Every two and a half beats of any battle install one percent of 2.0. A clean run gets to ENTRY
+at about 87%. The white front on the map follows the bar: a system behind it holds two more drones. At 100% it is
+everywhere, Arrival included, and every battle opens with the trace half burnt.
+
+2.0 patches your favourite trick at 25, 45 and 65%, never at ENTRY. Enemies have no scripts and no stats: each is a row
+of files. The director judges you by the fleet that left the last battle, so repacking on the map changes nobody's mind.
+
+A boss you free always follows you, and its crew builds a machine into it: that is what bosses are for. A file you have
+just unlocked waits in a WRECK in the first ordinary battle of the next run.
 
 ## Look (the art bible)
 
