@@ -4,7 +4,8 @@ import { nodeById, PATCH_EFFECT, PATCH_FOR, PATCH_NOTES, people, STARTS, type Ou
 import type { ComboId, FileKind, HullKind, PatchId } from '../../sim/types';
 import { icon } from '../icons';
 import { ease } from './clock';
-import { tile, tileClass } from './fleet';
+import { fileKey } from './files';
+import { tileClass } from './fleet';
 import { hullSvg } from './hulls';
 import { count, dialog, el, LOGO_20, peopleTag, Screen, svg, win, type ScreenOpts, type Win } from './kit';
 import { STAMPS, stampHtml } from './stamps';
@@ -131,7 +132,7 @@ async function build(screen: Screen, berth: HTMLElement, pic: Picture, files: re
   const row = el('div', 'gift');
   berth.append(row);
   for (const [i, kind] of gift.entries()) {
-    const machine = tile(kind);
+    const machine = fileKey(kind);
     row.append(machine);
     if (!screen.reduced) {
       machine.animate([{ translate: '0 -260px', scale: 1.7, opacity: 0 }, { opacity: 1, offset: 0.3 }, { translate: '0 0', scale: 1 }], { duration: 230, easing: 'cubic-bezier(.6,0,1,.6)' });

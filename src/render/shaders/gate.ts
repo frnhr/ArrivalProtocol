@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { INK, Kit, machineMaterial, Pool, ROLE, type P2 } from '../materials';
+import { finish, INK, Kit, machineMaterial, Pool, ROLE, type P2 } from '../materials';
 import { NOISE } from './noise';
 
 // The way out: a ring of twenty lamps that fill as the gate charges, while a film of light closes over the hole from the
@@ -57,7 +57,7 @@ function quarterGeometry(): THREE.BufferGeometry {
       return [-Math.sin(a) * r, Math.cos(a) * r, z];
     }), 0.07, 6);
   }
-  return k.build({ chunks: 1, reach: 0.7, maxEdge: 0.9 });
+  return finish(k.build({ chunks: 1, reach: 0.7, maxEdge: 0.9 }));
 }
 
 /** A lamp's glass and, on the lining beside it, the strip of light it throws into the ring. Centred on the ring. */

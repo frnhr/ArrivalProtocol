@@ -24,8 +24,8 @@
 .berth.in .h-win { animation: light-up .25s calc(.25s + var(--i) * 9ms) backwards; }
 @keyframes dock-ship { from { translate: 60vw 0; } }
 @keyframes light-up { from { fill: #26313a; } 50% { fill: #fff3d6; } }
-.gift { position: absolute; left: 0; right: 0; bottom: calc(100% - 16px); display: flex; justify-content: center; gap: 8px; --tile: 58px; text-shadow: none; }
-.gift .tile { pointer-events: none; box-shadow: 0 12px 20px rgba(0, 0, 0, .5); } .gift .landed-on { animation: struck-metal .45s ease-out; }
+.gift { position: absolute; left: 0; right: 0; bottom: calc(100% - 16px); display: flex; justify-content: center; gap: 8px; --key: 58px; text-shadow: none; }
+.gift .fkey { pointer-events: none; box-shadow: 0 12px 20px rgba(0, 0, 0, .5); } .gift .landed-on { animation: struck-metal .45s ease-out; }
 @keyframes struck-metal { from { filter: brightness(3.2); box-shadow: 0 0 0 7px rgba(255, 243, 214, .8), 0 0 60px 18px rgba(255, 228, 170, .7); } }
 
 .oc-stamps { display: flex; justify-content: flex-end; align-content: flex-end; flex-wrap: wrap-reverse; gap: 14px 12px; }
@@ -130,7 +130,7 @@
 }
 @media (max-height: 640px) {
   .oc-stamps .stamp { padding: 6px 9px 6px 7px; gap: 2px 7px; border-width: 2px; outline: 0; } .oc-stamps .stamp svg { width: 26px; height: 26px; } .oc-stamps .stamp b { font-size: 13px; max-width: 92px; }
-  .berth-name { font-size: 12px; } .gift { --tile: 54px; } .patch-dlg .dlg-bar { height: 32px; } .patch-dlg .pill { min-height: 36px; }
+  .berth-name { font-size: 12px; } .gift { --key: 54px; } .patch-dlg .dlg-bar { height: 32px; } .patch-dlg .pill { min-height: 36px; }
   .next-version { font-size: 54px; } .pick-one { margin-top: 8px !important; font-size: 18px; } .unlocks { gap: 12px; margin-top: 8px; } .backup .wide { margin-top: 12px; }
   .unlock, .ap-home .unlock { min-height: 0; padding: 6px 12px 8px; gap: 3px; } .unlock .pic { width: min(100%, 26vh * 1.4); } .unlock .glyph svg { width: 62px; height: 62px; } .unlock b { font-size: 17px; } .file-sign svg { width: 18px; height: 18px; } .blurb { min-height: 0; font-size: 13px; line-height: 1.35; }
   .home-ground { bottom: 12px; gap: 4px; } .home-strip { min-height: 0; } .album { gap: 7px; } .album .stamp { padding: 4px; } .album .stamp svg { width: 20px; height: 20px; } .stats { margin-top: 4px !important; gap: 12px; } .home-ways .primary { min-height: 38px; } .picking .home-head { opacity: 0; transition: opacity .2s; }

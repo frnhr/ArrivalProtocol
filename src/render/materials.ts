@@ -579,6 +579,13 @@ export class Pool {
 
 /** Work that can be put down between any two steps. */
 export type Work<T> = Generator<void, T, void>;
+/** Do all of it now. */
+export function finish<T>(work: Work<T>): T {
+  for (;;) {
+    const step = work.next();
+    if (step.done) return step.value;
+  }
+}
 /** Triangles handled between two breaks, where each costs a microsecond or so. */
 const SLICE = 400;
 

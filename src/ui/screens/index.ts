@@ -13,4 +13,4 @@ export { outcomeCard, deathScreen, homeScreen, restartDialog, notice, type After
 export { pauseMenu, settingsPanel, type PauseChoice, type Settings, type SettingsOpts } from './menus';
 export { hullSvg, type HullTone } from './hulls';
 export { STAMPS, stampHtml } from './stamps';
-export { showMuted, type ScreenOpts, type UiSound } from './kit';
+export { closeScreens, showMuted, type ScreenOpts, type UiSound } from './kit';

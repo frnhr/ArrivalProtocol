@@ -89,7 +89,7 @@ export class Vignette {
     const { missile, state } = this, bomb = missile?.files.shift();
     if (!missile || !bomb) return;
     const total = Math.round((CUES.land - CUES.beam) * BEAT);
-    state.act = { action: { type: 'drop', file: bomb.id, x, z }, dig: 0, left: total, total, lifted: bomb, from: missile.id, touching: null };
+    state.act = { action: { type: 'drop', file: bomb.id, x, z }, dig: 0, left: total, total, lifted: bomb, from: missile.id, touching: null, scooped: [] };
     this.say({ k: 'lift', file: bomb.id, kind: 'bomb', from: missile.id });
     missile.target = null;                                  // without a bomb it is nobody's enemy
   }
@@ -116,7 +116,7 @@ export class Vignette {
     const { act } = this.state;
     if (act?.action.type === 'drop') this.letGo([act.action.x, act.action.z]);
     this.leaving = 0;
-    this.state.act = { action: { type: 'fly', x: FAR_AWAY, z: 0 }, dig: 0, left: 1, total: 1, lifted: null, from: null, touching: null };
+    this.state.act = { action: { type: 'fly', x: FAR_AWAY, z: 0 }, dig: 0, left: 1, total: 1, lifted: null, from: null, touching: null, scooped: [] };
   }
 
   private fly(dt: number): void {
