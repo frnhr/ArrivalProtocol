@@ -4,13 +4,15 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "vite --config two/vite.config.ts",
+    "dev": "vite --config three/vite.config.ts",
     "dev:one": "vite --config one/vite.config.ts",
-    "build": "npm run typecheck && vite build --config one/vite.config.ts && vite build --config two/vite.config.ts && node scripts/site.mjs",
+    "build": "npm run typecheck && vite build --config one/vite.config.ts && vite build --config two/vite.config.ts && vite build --config three/vite.config.ts && node scripts/site.mjs",
     "preview": "vite preview --outDir dist",
-    "typecheck": "tsc --noEmit -p one && tsc --noEmit -p two",
-    "test": "node one/tests/run.mjs && node two/tests/run.mjs",
-    "test:two": "node two/tests/run.mjs"
+    "typecheck": "tsc --noEmit -p one && tsc --noEmit -p two && tsc --noEmit -p three",
+    "test": "node one/tests/run.mjs && node two/tests/run.mjs && node three/tests/run.mjs",
+    "test:two": "node two/tests/run.mjs",
+    "dev:two": "vite --config two/vite.config.ts",
+    "test:three": "node three/tests/run.mjs"
   },
   "devDependencies": {
     "@types/node": "^25.8.0",
@@ -20,6 +22,8 @@
     "vite": "^6.0.3"
   },
   "dependencies": {
+    "@fontsource/b612": "^6.0.0",
+    "@fontsource/b612-mono": "^6.0.0",
     "@fontsource/chakra-petch": "^6.0.0",
     "@fontsource/ibm-plex-mono": "^6.0.0",
     "@fontsource/ibm-plex-sans": "^6.0.0",

@@ -4,14 +4,16 @@ One game idea, tried more than once. Each attempt is complete and playable on it
 
 | Folder | What it is |
 |---|---|
-| `two/` | The current attempt: realistic, dark, turn-based |
+| `three/` | The current attempt: Uplink in space, a desktop with one camera window |
+| `two/` | Realistic, turn-based boarding of silent ships |
 | `one/` | "Changelog": dragging files between ships, stylised |
 | `legacy/` | The first prototype, a single HTML file |
 
 ```
 npm install
-npm run dev        # attempt two, http://localhost:5174/
+npm run dev        # attempt three, http://localhost:5175/
+npm run dev:two    # attempt two, http://localhost:5174/
 npm run dev:one    # attempt one, http://localhost:5173/
-npm run build      # both, in dist/, with a page that links to each
+npm run build      # all, in dist/, with a page that links to each
 npm test
 ```
