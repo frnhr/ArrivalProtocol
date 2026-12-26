@@ -2,11 +2,11 @@ import type { Campaign, Settings, SpaceShots } from './types';
 import { Stage } from './stage';
 import { playMission, type MissionEnd } from './mission';
 import { createMission, type State } from '../sim';
-import { anotherWatch, applyResult, briefFor, chooseUpgrade, clearSave, confirmPost, end, load, newCampaign, nextStep, openGuest, save, setup } from '../story';
+import { anotherWatch, applyResult, briefFor, chooseUpgrade, clearSave, confirmPost, end, load, newCampaign, nextStep, openGuest, ready, save, setup } from '../story';
 import { createScreens, suitsPicture } from '../ui/screens';
 import { createSound } from '../audio';
 import { createDeckView } from '../view';
-import { createSpaceShots } from './nospace';
+import { createSpaceShots } from '../space/shots';
 import { ActorKit } from '../suit';
 
 const DAMP: Record<Settings['quality'], number> = { low: 0.75, medium: 1, high: 1 };
@@ -42,6 +42,7 @@ export async function game(canvas: HTMLCanvasElement, root: HTMLElement): Promis
       canvas.style.filter = s.brightness === 1 ? '' : `brightness(${s.brightness})`;
       stage.setScale(DAMP[s.quality]);
       view.setQuality(s.quality);
+      view.setCalm?.(s.calm);
       space.setQuality?.(s.quality);
     },
     menu() { void screens.menu(false).then((m) => { if (m === 'quit') leave?.('quit'); }); },
@@ -76,7 +77,7 @@ export async function game(canvas: HTMLCanvasElement, root: HTMLElement): Promis
       let state: State;
       if (campaign.mission) state = campaign.mission;
       else {
-        const brief = briefFor(campaign, 0);
+        const clock = setup(campaign, ready(campaign).slice(0, 3).map((x) => ({ person: x.id, files: [] }))).clock, brief = briefFor(campaign, clock);
         stage.show(space); sound.scene('desk');
         if (await or(screens.approach(brief)) === 'quit') return 'quit';
         const go = await or(screens.prepare(brief));

@@ -12,7 +12,7 @@ p.on('pageerror', (e) => { errors.push(e.message); console.log('[pageerror]', e.
 await p.goto(`http://127.0.0.1:${port}/${process.env.Q ?? '?nopaint'}`);
 const t0 = Date.now();
 const h = {
-  p, errors, wait: (ms) => p.waitForTimeout(ms), key: (k) => p.keyboard.press(k),
+  p, out, errors, wait: (ms) => p.waitForTimeout(ms), key: (k) => p.keyboard.press(k),
   log: (...a) => console.log(((Date.now() - t0) / 1000).toFixed(1), ...a),
   ap: (f, a) => p.evaluate(f, a),
   async click(t) { await p.waitForFunction((x) => [...document.querySelectorAll('button')].some((q) => q.offsetParent && !q.disabled && q.textContent.trim().toUpperCase().includes(x.toUpperCase())), t, { timeout: 25000 }).catch(() => {}); await p.evaluate((x) => { const e = [...document.querySelectorAll('button')].reverse().find((q) => q.offsetParent && q.textContent.trim().toUpperCase().includes(x.toUpperCase())); if (!e) throw new Error(`no button ${x}: ${[...document.querySelectorAll('button')].filter((q) => q.offsetParent).map((q) => q.textContent.trim()).join(' / ').slice(0, 400)}`); e.click(); }, t); },

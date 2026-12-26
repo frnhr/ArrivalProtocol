@@ -15,7 +15,13 @@ export interface Look {
   /** how bright the stars, Milky Way, city lights and airglow are against sunlit things. Real ratio is about 1e-6: these are film-friendly. */
   stars: number; milkyWay: number; cityLights: number; airglow: number; /** faint blue fill on the night side of Earth */ moonlight: number;
 }
-export interface SpaceViewOptions { assets?: string; samples?: number; shadowSize?: number; /** cube size of the reflected-planet light */ envSize?: number }
+export interface SpaceViewOptions { assets?: string; samples?: number; shadowSize?: number; /** cube size of the reflected-planet light */ envSize?: number; /** '1k' = small maps, for an Earth that is a dot */ earth?: '1k' | '8k'; /** false = no Milky Way picture (11 MB) */ milky?: boolean }
+
+/** Runs `f` and leaves the shared renderer exactly as it was: the deck draws with the same one. */
+export function keepRenderer<T>(r: THREE.WebGLRenderer, f: () => T): T {
+  const rt = r.getRenderTarget(), face = r.getActiveCubeFace(), mip = r.getActiveMipmapLevel(), c = r.getClearColor(new THREE.Color()), a = r.getClearAlpha(), { autoClear, autoClearColor, autoClearDepth, autoClearStencil, toneMapping, toneMappingExposure, outputColorSpace } = r, { enabled, type, autoUpdate, needsUpdate } = r.shadowMap;
+  try { return f(); } finally { Object.assign(r, { autoClear, autoClearColor, autoClearDepth, autoClearStencil, toneMapping, toneMappingExposure, outputColorSpace }); Object.assign(r.shadowMap, { enabled, type, autoUpdate, needsUpdate }); r.setClearColor(c, a); r.setRenderTarget(rt, face, mip); }
+}
 
 const RE = 6371000, RM = 1737400, SUN_R = 0.004652;
 const PI = Math.PI;
@@ -52,21 +58,25 @@ export class SpaceView {
   /** object the shadow map is fitted to; default: the nearest */
   shadowFocus: SpaceObject | null = null;
   time = 0;
+  /** Where the middle of the lens points in the picture, -1..1 each way. */
+  readonly shift = new THREE.Vector2();
+  /** Tallest picture drawn inside; a bigger window is scaled up from it. */
+  maxRows = 4096;
 
-  private far = new THREE.Scene();
+  /** Sky and planets: directions only, no depth. Things added here are drawn by renderOrder (planets are 10 and 11). */
+  readonly far = new THREE.Scene();
   private farCam = new THREE.PerspectiveCamera();
   private b: Record<BodyName, Body>;
   private stars!: THREE.Points; private sky: THREE.Mesh; private sunMesh: THREE.Mesh; private skyU: U; private starU: U; private specks: THREE.Points; private speckU: U;
   private hdr: THREE.WebGLRenderTarget; private chain: THREE.WebGLRenderTarget[] = [];
   private quad: THREE.Mesh; private quadScene = new THREE.Scene(); private quadCam = new THREE.Camera(); private down: THREE.ShaderMaterial; private out: THREE.ShaderMaterial;
   private envCube: THREE.WebGLCubeRenderTarget; private envCam: THREE.CubeCamera; private pmrem: THREE.PMREMGenerator; private envRt: THREE.WebGLRenderTarget | null = null; private envKey = '';
-  private samples: number; private lutTex = buildLut(); private assets: string; private size = new THREE.Vector2();
+  private samples: number; private lutTex = buildLut(); private assets: string; private small: string; private milky: boolean; private size = new THREE.Vector2();
   private lampU = { uPixel: { value: 0.001 }, uDpr: { value: 1 } };
   readonly skyRotation = new THREE.Matrix3();
 
   constructor(renderer: THREE.WebGLRenderer, o: SpaceViewOptions = {}) {
-    this.renderer = renderer; this.assets = o.assets ?? './assets/space/'; this.samples = o.samples ?? 4;
-    renderer.toneMapping = THREE.NoToneMapping; renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFShadowMap;
+    this.renderer = renderer; this.assets = o.assets ?? './assets/space/'; this.small = o.earth === '1k' ? '_1k' : ''; this.milky = o.milky ?? true; this.samples = o.samples ?? 4;
     this.hdr = new THREE.WebGLRenderTarget(4, 4, { type: THREE.HalfFloatType, samples: this.samples, depthBuffer: true });
     // Earth's axis is tilted against the ecliptic; the star map is equatorial. World axes here: equatorial (+Y celestial north).
     const add = { transparent: true, depthTest: false, depthWrite: false } as const;
@@ -111,10 +121,10 @@ export class SpaceView {
       t.wrapS = THREE.RepeatWrapping; if (repeat) t.wrapT = THREE.RepeatWrapping; t.anisotropy = an; t.generateMipmaps = true; t.minFilter = THREE.LinearMipmapLinearFilter; return t;
     };
     const jobs: Promise<void>[] = []; const put = (u: U, k: string, p: Promise<THREE.Texture>): void => { if (!u[k]!.value) jobs.push(p.then((t) => { u[k]!.value = t; })); };
-    if (which.includes('earth')) { const u = this.b.earth.u; put(u, 'tDay', tex('earth_day', true, false)); put(u, 'tNight', tex('earth_night', false, true)); put(u, 'tCloud', tex('earth_cloud', false, true)); put(u, 'tWater', tex('earth_water', false, true)); put(u, 'tDetail', tex('cloud_detail', false, false, true)); }
+    if (which.includes('earth')) { const u = this.b.earth.u; put(u, 'tDay', tex(`earth_day${this.small}`, true, false)); put(u, 'tNight', tex(`earth_night${this.small}`, false, true)); put(u, 'tCloud', tex(`earth_cloud${this.small}`, false, true)); put(u, 'tWater', tex(`earth_water${this.small}`, false, true)); put(u, 'tDetail', tex('cloud_detail', false, false, true)); }
     if (which.includes('moon')) { const u = this.b.moon.u; put(u, 'tColor', tex('moon_color', true, false)); put(u, 'tHeight', tex('moon_height', false, true)); put(u, 'tSx', tex('moon_slope_x', false, true)); put(u, 'tSy', tex('moon_slope_y', false, true)); put(u, 'tDetail', tex('moon_detail', false, false, true)); }
     if (sky && !this.stars) {
-      put(this.skyU, 'tMilky', tex('milkyway', true, false));
+      if (this.milky) put(this.skyU, 'tMilky', tex('milkyway', true, false));
       jobs.push(fetch(`${A}stars.bin`).then((r) => r.arrayBuffer()).then((buf) => {
         const n = buf.byteLength / 12, dv = new DataView(buf), p = new Float32Array(n * 3), m = new Float32Array(n), c = new Float32Array(n * 3);
         for (let i = 0; i < n; i++) { for (let k = 0; k < 3; k++) { p[i * 3 + k] = dv.getInt16(i * 12 + k * 2, true) / 32767; c[i * 3 + k] = dv.getUint8(i * 12 + 8 + k) / 255; } m[i] = dv.getUint16(i * 12 + 6, true) / 4000; }
@@ -171,11 +181,24 @@ export class SpaceView {
     this.sky.visible = v[0]!; this.sunMesh.visible = v[2]!; this.specks.visible = true; if (this.stars) this.stars.visible = v[1]!;
   }
 
-  /** Draws one frame to the screen, or to `target` (then the result is linear, already tone-mapped). */
-  render(target: THREE.WebGLRenderTarget | null = null): void {
-    const r = this.renderer, cam = this.camera, L = this.look; if (target) this.size.set(target.width, target.height); else r.getDrawingBufferSize(this.size); const { x: w, y: h } = this.size;
+  /** Edge smoothing, 0 to 4 samples. */
+  setSamples(n: number): void { if (n !== this.samples) { this.samples = n; this.hdr.dispose(); this.hdr.samples = n; } }
+  setShadowSize(n: number): void { const s = this.sunLight.shadow; if (s.mapSize.x !== n) { s.mapSize.setScalar(n); s.map?.dispose(); s.map = null; } }
+  /** Planet and sky maps that are loaded. */
+  textures(): THREE.Texture[] { return [this.b.earth.u, this.b.moon.u, this.skyU].flatMap((u) => Object.values(u)).map((v): unknown => v.value).filter((t): t is THREE.Texture => t instanceof THREE.Texture && t !== this.lutTex); }
+  /** Frees graphics memory. Everything stays usable: it is uploaded again when it is next drawn. */
+  release(): void { for (const t of this.textures()) t.dispose(); this.hdr.dispose(); this.hdr.setSize(4, 4); for (const c of this.chain) c.setSize(4, 4); const s = this.sunLight.shadow; s.map?.dispose(); s.map = null; }
+  /** Builds the shader programs without stopping the page. */
+  compile(): Promise<unknown> { return keepRenderer(this.renderer, () => { this.setState(); this.renderer.setRenderTarget(this.hdr); const see = this.objects.map((o) => o.object.visible); for (const o of this.objects) o.object.visible = true; this.updateEnv(); this.renderer.setRenderTarget(this.hdr); const p = this.renderer.compileAsync(this.scene, this.camera); this.objects.forEach((o, i) => { o.object.visible = see[i]!; }); return p; }); }
+  private setState(): void { const r = this.renderer; r.toneMapping = THREE.NoToneMapping; r.shadowMap.enabled = true; r.shadowMap.type = THREE.PCFShadowMap; r.shadowMap.autoUpdate = true; r.autoClear = true; r.autoClearColor = r.autoClearDepth = true; }
+
+  /** Draws one frame to the screen, or to `target` (then the result is linear, already tone-mapped). The renderer is left as it was. */
+  render(target: THREE.WebGLRenderTarget | null = null): void { keepRenderer(this.renderer, () => { this.setState(); this.draw(target); }); }
+  private lens(c: THREE.PerspectiveCamera): void { c.updateProjectionMatrix(); c.projectionMatrix.elements[8] = c.projectionMatrix.elements[8]! - this.shift.x; c.projectionMatrix.elements[9] = c.projectionMatrix.elements[9]! - this.shift.y; c.projectionMatrixInverse.copy(c.projectionMatrix).invert(); c.updateMatrixWorld(); }
+  private draw(target: THREE.WebGLRenderTarget | null): void {
+    const r = this.renderer, cam = this.camera, L = this.look; if (target) this.size.set(target.width, target.height); else r.getDrawingBufferSize(this.size); { const k = Math.min(1, this.maxRows / this.size.y); this.size.multiplyScalar(k).round(); } const { x: w, y: h } = this.size;
     if (this.hdr.width !== w || this.hdr.height !== h) { this.hdr.setSize(w, h); let q = 2; for (const c of this.chain) { c.setSize(Math.max(1, w >> q), Math.max(1, h >> q)); q += 1; } }
-    cam.aspect = w / h; cam.position.set(0, 0, 0); this.sun.normalize(); const pixel = 2 * Math.tan(cam.fov * PI / 360) / h; const dpr = h / 900; const auto = r.autoClear; r.autoClear = false;
+    cam.aspect = w / h; cam.position.set(0, 0, 0); this.sun.normalize(); const pixel = 2 * Math.tan(cam.fov * PI / 360) / h; const dpr = h / 900; r.autoClear = false;
     const shadowAuto = r.shadowMap.autoUpdate; this.updateEnv();
 
     this.uploadFar(this.eye, pixel, false);
@@ -194,15 +217,15 @@ export class SpaceView {
     sg.setDrawRange(0, sp); spos.needsUpdate = smag.needsUpdate = true;
     const focus = this.shadowFocus ?? near;
     if (focus) { const s = focus.radius * 1.02, L2 = this.sunLight, sc = L2.shadow.camera; L2.target.position.copy(focus.object.position); L2.position.copy(focus.object.position).addScaledVector(this.sun, s * 2); sc.left = sc.bottom = -s; sc.right = sc.top = s; sc.near = s * 0.5; sc.far = s * 3.5; sc.updateProjectionMatrix(); L2.shadow.normalBias = s / 2048 * 1.8; this.sunAt(focus.position, L2.color); }
-    const fc = this.farCam; fc.fov = cam.fov; fc.aspect = cam.aspect; fc.near = 0.01; fc.far = 1000; fc.zoom = cam.zoom; fc.quaternion.copy(cam.quaternion); fc.updateProjectionMatrix(); fc.updateMatrixWorld();
+    const fc = this.farCam; fc.fov = cam.fov; fc.aspect = cam.aspect; fc.near = 0.01; fc.far = 1000; fc.zoom = cam.zoom; fc.quaternion.copy(cam.quaternion); this.lens(fc);
     r.setRenderTarget(this.hdr); r.setClearColor(0, 1); r.clear(true, true, true); r.shadowMap.autoUpdate = false; r.render(this.far, fc); r.shadowMap.autoUpdate = shadowAuto;
-    if (near || this.objects.length === 0) { cam.near = Math.max(0.15, Math.min(lo * 0.9, 5e5)); if (!isFinite(cam.near)) cam.near = 0.15; cam.far = Math.max(cam.near * 4, hi * 1.05, 100); cam.updateProjectionMatrix(); cam.updateMatrixWorld(); r.clearDepth(); r.render(this.scene, cam); }
+    if (near || this.objects.length === 0) { cam.near = Math.max(0.15, Math.min(lo * 0.9, 5e5)); if (!isFinite(cam.near)) cam.near = 0.15; cam.far = Math.max(cam.near * 4, hi * 1.05, 100); this.lens(cam); r.clearDepth(); r.render(this.scene, cam); }
     // camera
     const q = this.quad; q.material = this.down; let src: THREE.WebGLRenderTarget = this.hdr; for (const c of this.chain) { this.down.uniforms.tSrc!.value = src.texture; (this.down.uniforms.uTexel!.value as THREE.Vector2).set(1 / src.width, 1 / src.height); r.setRenderTarget(c); r.render(this.quadScene, this.quadCam); src = c; }
     const u = this.out.uniforms; q.material = this.out; u.tHdr!.value = this.hdr.texture; u.tB1!.value = this.chain[0]!.texture; u.tB2!.value = this.chain[1]!.texture; u.tB3!.value = this.chain[2]!.texture;
     u.uExposure!.value = L.exposure; u.uBloom!.value = L.bloom; u.uGrain!.value = L.grain; u.uVignette!.value = L.vignette; u.uGlare!.value = L.glare; u.uContrast!.value = L.contrast; u.uSaturation!.value = L.saturation; u.uTele!.value = L.telescope; u.uTime!.value = this.time; u.uAspect!.value = w / h; (u.uRes!.value as THREE.Vector2).set(w, h); u.uLinearOut!.value = target !== null;
     const s = tmp.copy(this.sun).multiplyScalar(100).applyMatrix4(fc.matrixWorldInverse); const front = s.z < 0; s.applyMatrix4(fc.projectionMatrix); (u.uSunUv!.value as THREE.Vector3).set(s.x * 0.5 + 0.5, s.y * 0.5 + 0.5, front && Math.abs(s.x) < 2 && Math.abs(s.y) < 2 ? 1 : 0); u.uSunPx!.value = SUN_R / pixel;
-    r.setRenderTarget(target); r.render(this.quadScene, this.quadCam); r.autoClear = auto;
+    r.setRenderTarget(target); r.render(this.quadScene, this.quadCam);
   }
 
   dispose(): void { this.hdr.dispose(); for (const c of this.chain) c.dispose(); this.envCube.dispose(); this.envRt?.dispose(); this.pmrem.dispose(); this.lutTex.dispose(); for (const b of Object.values(this.b)) { for (const v of Object.values(b.u)) if (v.value instanceof THREE.Texture) v.value.dispose(); b.mesh.geometry.dispose(); (b.mesh.material as THREE.Material).dispose(); } (this.skyU.tMilky!.value as THREE.Texture | null)?.dispose(); this.stars?.geometry.dispose(); }

@@ -123,7 +123,7 @@ export function playMission(start: State, t: Tools): Promise<MissionEnd> & { deb
   // The windows came second; the voices belong on top of them.
   holder.append(holder.querySelector('.rd')!);
   t.stage.show(view);
-  const off = t.stage.each((dt) => ui.update(dt));
+  const off = t.stage.each((dt) => { holder.classList.toggle('is-cinema', !!view.rig.acting); ui.update(dt); });
   view.setQuality(t.quality);
   sound.scene('deck');
   pickSomeone();
