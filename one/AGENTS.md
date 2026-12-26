@@ -9,11 +9,11 @@ in code. Render deploys `main` (`render.yaml`).
 
 ## Commands
 
-- `npm run dev`: port 5173. `?debug` puts the live game on `window.__ap` (`battle`, `run`, `meta`, `stage`); `?nopaint` runs
+- `npm run dev:one`: port 5173. `?debug` puts the live game on `window.__ap` (`battle`, `run`, `meta`, `stage`); `?nopaint` runs
   everything but the drawing.
 - `npm run build`: type check and bundle.
-- `npm test`: rules, runs and random battles (`tests/*.test.ts`), about a minute.
-- `npx tsx tests/balance.ts runs|levels|tricks|without|entry|loot`: the bots behind `docs/BALANCE.md`. Run it after changing a number in
+- `npm test`: rules, runs and random battles (`one/tests/*.test.ts`), about a minute.
+- `npx tsx one/tests/balance.ts runs|levels|tricks|without|entry|loot`: the bots behind `docs/BALANCE.md`. Run it after changing a number in
   `src/sim/files.ts`, `encounters.ts` or `run.ts`.
 
 ## Seeing it without a screen
@@ -23,7 +23,7 @@ in code. Render deploys `main` (`render.yaml`).
   for pictures. Frame rates measured there mean nothing.
 - `dev/*.html` show one part each: `world`, `hulls`, `fx`, `battle-ui`, `screens`, `audio`. `node dev/shot.mjs <url> <out.png>`
   photographs them; `node dev/audio.check.mjs <url of dev/audio.html> <out dir>` measures the sound (needs ffmpeg).
-- All three scripts need `npm run dev` running, and load Playwright from `/opt`, where the cloud container has it. It is not a
+- All three scripts need `npm run dev:one` running, and load Playwright from `/opt`, where the cloud container has it. It is not a
   dependency of the project: elsewhere install it and change the `createRequire('/opt/')` line.
 
 ## Rules of the house

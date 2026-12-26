@@ -5,7 +5,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const here = dirname(fileURLToPath(import.meta.url));
-const tsx = join(here, '..', 'node_modules', 'tsx', 'dist', 'cli.mjs');
+const tsx = join(here, '..', '..', 'node_modules', 'tsx', 'dist', 'cli.mjs');
 const only = process.argv[2] ?? '';
 const queue = readdirSync(here).filter((f) => f.endsWith('.test.ts') && f.includes(only));
 if (!queue.length) { console.error(`no test file matches "${only}"`); process.exit(1); }
