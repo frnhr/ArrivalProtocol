@@ -1,8 +1,6 @@
 import type { Film, ScreenSpot } from '../../game/contracts';
-import type { FileKind, HullKind } from '../../sim/types';
-import { icon } from '../icons';
-import { ease } from './clock';
-import { fileRow, ShipPicture, tips } from './files';
+import type { FileKind } from '../../sim/types';
+import { fileRow, tips } from './files';
 import { count, dialog, el, folder, LOGO_20, PEOPLE, peopleTag, Screen, svg, type ScreenOpts } from './kit';
 
 export type TitleChoice = 'start' | 'resume' | 'daily' | 'install' | 'settings';
@@ -123,10 +121,15 @@ function shipWindow(screen: Screen, ship: TitleOpts['ship'], spot: () => ScreenS
   screen.root.prepend(wire, w.root);
   w.root.hidden = wire.hidden = true;
   // Measured now and on resize only: reading the layout every frame would force one.
-  let width = 0, height = 0, floor = 0, wall = 0, ceiling = 0;
+  let width = 0, height = 0, floor = 0, wall = 0, ceiling = 0, landed = { right: 0, top: 0 };
   const measure = (): void => {
+    const { hidden } = w.root;
+    w.root.hidden = false;                           // a hidden window has no size
     width = w.root.offsetWidth; height = w.root.offsetHeight;
+    w.root.hidden = hidden;
     const logo = screen.root.querySelector<HTMLElement>('.logo')!, float = screen.root.querySelector<HTMLElement>('.dlg-float')!;
+    const home = screen.root.querySelector<HTMLElement>('.landed');
+    landed = home ? { right: home.offsetLeft + home.offsetWidth + 12, top: home.offsetTop - 10 } : { right: 0, top: 0 };
     ceiling = logo.offsetTop + logo.offsetHeight + 12;
     floor = screen.root.querySelector<HTMLElement>('.title-foot')!.offsetTop - 14;
     wall = float.offsetLeft - 24;
@@ -135,10 +138,15 @@ function shipWindow(screen: Screen, ship: TitleOpts['ship'], spot: () => ScreenS
   let x = NaN, y = NaN;
   screen.time.frame((dt) => {
     const s = spot();
-    const seen = s !== null && s.visible;
-    if (w.root.hidden === seen) { w.root.hidden = wire.hidden = !seen; if (seen) measure(); else x = NaN; }
-    if (!seen) return;
-    const toX = Math.max(8, Math.min(wall - width, s.x + s.r * 1.85)), toY = Math.max(ceiling, Math.min(floor - height, s.y - height * 0.2));
+    if (!width) measure();
+    const toX = s ? Math.min(wall - width, s.x + s.r * 1.85) : 0, bottom = toX < landed.right ? Math.min(floor, landed.top) : floor;
+    // On a small screen there may be no free place beside the ship. Then it goes without: never over the ship, the name or a
+    // button. The slack keeps a ship that bobs at the limit from blinking its window on and off.
+    const slack = w.root.hidden ? 0 : 16;
+    const seen = s !== null && s.visible && toX >= Math.max(8, s.x + s.r * 1.4) - slack && bottom - height >= ceiling - slack;
+    if (w.root.hidden === seen) { w.root.hidden = wire.hidden = !seen; if (!seen) x = NaN; }
+    if (!s || !seen) return;
+    const toY = Math.max(ceiling, Math.min(bottom - height, s.y - height * 0.2));
     // It trails the ship a little, like something that hangs there.
     const k = Number.isNaN(x) || screen.reduced ? 1 : 1 - Math.exp(-dt * 7);
     x = k === 1 ? toX : x + (toX - x) * k; y = k === 1 ? toY : y + (toY - y) * k;
@@ -180,58 +188,15 @@ async function installEnding(screen: Screen, from: HTMLElement): Promise<void> {
   });
 }
 
-/** The convoy without the 3D set: hull, centre in % of the screen, width in vw. Far ships first, so near ones cover them. */
-const CONVOY: [HullKind, number, number, number][] = [
-  ['needle', 60, 7, 6], ['barge', 34, 9, 8], ['lancer', 84, 11, 8], ['station', 73, 19, 9], ['liner', 13, 14, 12], ['lancer', 47, 20, 10],
-  ['foundry', 91, 31, 16], ['needle', 30, 29, 12], ['warden', 62, 33, 15], ['barge', 9, 39, 17], ['carrier', 40, 47, 27], ['liner', 77, 53, 25],
-];
-const CARGO: FileKind[] = ['engine', 'plate', 'plate'];
-
-/** Who the update goes through, in order. The real set over the planet, or drawings where there is none. */
-interface Cast { count: number; take(i: number): void; last(): void; exit(): Promise<void>; end(): void }
-
-function drawnConvoy(screen: Screen): Cast {
-  const { root, time } = screen;
-  root.classList.add('drawn');
-  // A picture of the real model from 100 px on; the drawing's own outline is all that is left of a smaller ship.
-  const wide = (vw: number): boolean => vw * window.innerWidth / 100 >= 100;
-  const ships = CONVOY.map(([kind, x, y, width]) => {
-    const p = new ShipPicture('film-ship', wide(width) ? screen.opts.portrait : undefined).show(kind, CARGO, 'freed');
-    // Ordered now, so that a ship turns white on the beat. (If it fails, ShipPicture says so when it is due.)
-    if (wide(width)) screen.opts.portrait?.(kind, CARGO, 'white').catch(() => undefined);
-    p.root.style.left = `${x}%`; p.root.style.top = `${y}%`; p.root.style.width = `${width}vw`;
-    return p;
-  });
-  const tug = new ShipPicture('film-tug', screen.opts.portrait).show('tug', ['plate', 'plate', 'engine', 'you'], 'mine');
-  const you = el('div', 'film-you', tug.root, svg(icon('you'), 'film-icon'), el('span', '', 'you.ai  1.0'));
-  root.append(el('div', 'film-fleet', ...ships.map((s) => s.root), you));
-  // Near ships pass faster than far ones: that is all the depth it needs.
-  let t = 0;
-  if (!screen.reduced) time.frame((dt) => {
-    t += dt;
-    ships.forEach((s, i) => { s.root.style.transform = `translate(-50%, -50%) translateX(${(t - 3) * CONVOY[i]![3] * 0.7}px)`; });
-  });
-  const order = CONVOY.map((_, i) => i).sort((a, b) => CONVOY[a]![1] - CONVOY[b]![1]);
-  return {
-    count: order.length,
-    take(i) { const s = order[i]!; ships[s]!.show(CONVOY[s]![0], CARGO, 'white'); ships[s]!.root.classList.add('taken'); },
-    last() { you.classList.add('shown'); },
-    exit: () => time.tween(0.7, (k) => { you.style.translate = `${ease.inOut(k) * 110}vw 0`; }),
-    end() { /* it goes with the screen */ },
-  };
-}
-
 /**
  * What happened, without a word from you: the update goes from ship to ship, the windows go out, one ship is left.
- * Seven seconds; a click or a key ends it. The caller hands over the film's set; it is ended here.
+ * Seven seconds; a click or a key ends it. The caller hands over the film's set; it is ended here. Without one (dev pages)
+ * only 2.0's words are played.
  */
 export async function openingFilm(host: HTMLElement, opts: ScreenOpts & { film?: Film } = {}): Promise<void> {
   const screen = new Screen(host, 'film', opts);
   const { root, time } = screen;
-  const film = opts.film;
-  const cast: Cast = film?.ships
-    ? { count: film.ships, take: (i) => film.take(i), last: () => film.pushIn(), exit: () => Promise.resolve(), end: () => film.end() }
-    : drawnConvoy(screen);
+  const film = opts.film, ships = film?.ships ?? 0;
   const dlg = dialog("What's new in 2.0", 'film-dlg');
   const lines = ['Improved: silence.', 'Removed: crew.'].map((t) => el('p', '', t));
   dlg.body.append(...lines);
@@ -256,11 +221,11 @@ export async function openingFilm(host: HTMLElement, opts: ScreenOpts & { film?:
     for (const [i, line] of lines.entries()) {
       line.classList.add('shown');
       screen.sound('type');
-      for (const until = Math.ceil(cast.count * (i + 1) / lines.length); next < until; next++) {
+      for (const until = Math.ceil(ships * (i + 1) / lines.length); next < until; next++) {
         if (over) return;
-        cast.take(next);
+        film?.take(next);
         screen.sound('count');
-        await time.wait(TAKING / cast.count);
+        await time.wait(TAKING / ships);
       }
       await time.wait(0.5);
     }
@@ -268,13 +233,12 @@ export async function openingFilm(host: HTMLElement, opts: ScreenOpts & { film?:
     if (over) return;
     lines.forEach((l) => l.remove());
     dlg.body.append(el('p', 'shown', '1 device could not be updated.'));
-    cast.last();
+    film?.pushIn();
     screen.sound('snap');
     await time.wait(2);
-    await cast.exit();
   };
   await script();
   await screen.leave(0.3);
-  cast.end();
+  film?.end();
 }
 const TAKING = 2.1;                                  // seconds the update needs for a whole convoy, however big

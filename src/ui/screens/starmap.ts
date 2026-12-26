@@ -4,15 +4,15 @@ import { COLS, REGION_OF, REGIONS, type MapNode, type Run } from '../../sim/run'
 // The painted parts of the map: where systems sit, the planets, the sky behind them, and the white field of 2.0.
 
 export interface Spot { x: number; y: number; r: number }
-export interface Chart { w: number; h: number; spots: Spot[]; home: Spot; colX(col: number): number }
+export interface Chart { w: number; h: number; spots: Spot[]; home: Spot; names: number; colX(col: number): number }   // names: the line the region names stand on
 
 type Rgb = [number, number, number];
 /** Free colours only: none of these may be mistaken for cyan, amber, white or red. */
 export const TINTS = ['#4fc3a1', '#e0855a', '#a898f5', '#86dd7f'] as const;
 
 /** Systems wander off the grid so the chart reads as a sky, not a flow diagram. The same run always looks the same. */
-export function layout(run: Run, w: number, h: number): Chart {
-  const left = 146, right = w - 104, top = 124, bottom = h - 34;
+export function layout(run: Run, w: number, h: number, short = false): Chart {
+  const left = short ? 92 : 146, right = w - (short ? 64 : 104), top = short ? 92 : 124, bottom = h - (short ? 30 : 34);
   // The last leg is longer: Arrival stands apart.
   const last = COLS - 1, step = (right - left) / (last + 0.5);
   const colX = (col: number): number => left + col * step + Math.max(0, col - last + 1) * step * 0.5;
@@ -26,7 +26,7 @@ export function layout(run: Run, w: number, h: number): Chart {
     const r = n.spec.kind === 'entry' ? 62 : n.spec.kind === 'boss' ? 40 : n.spec.kind === 'derelict' ? 14 : rng.int(18, 26);
     return { x, y, r: r * Math.min(1, step / 92) };
   });
-  return { w, h, spots, home: { x: 46, y: mid + wave(46) + 26, r: 0 }, colX };
+  return { w, h, spots, home: { x: 46, y: mid + wave(46) + 26, r: 0 }, names: short ? 72 : 92, colX };
 }
 
 /** A lane bows a little, always the same way. Writes into `out` because it runs for every pulse every frame. */
@@ -219,10 +219,10 @@ function regionNames(g: CanvasRenderingContext2D, chart: Chart): void {
     g.letterSpacing = `${size * (i === 3 ? 0.1 : 0.23)}px`;
     g.textAlign = 'left'; g.textBaseline = 'alphabetic';
     g.globalAlpha = 0.95;
-    g.fillText(name, from, 92);
+    g.fillText(name, from, chart.names);
     const width = g.measureText(name).width;
     g.globalAlpha = 0.5;
-    g.beginPath(); g.moveTo(from + width + 8, 82.5); g.lineTo(to, 82.5); g.lineTo(to, 90.5); g.stroke();
+    g.beginPath(); g.moveTo(from + width + 8, chart.names - 9.5); g.lineTo(to, chart.names - 9.5); g.lineTo(to, chart.names - 1.5); g.stroke();
     g.globalAlpha = 1;
   });
   g.letterSpacing = '0px';

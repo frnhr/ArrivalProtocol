@@ -1,8 +1,9 @@
 import './results.css';
 import { FILES } from '../../sim/files';
-import { nodeById, PATCH_EFFECT, PATCH_FOR, PATCH_NOTES, people, STARTS, type Outcome, type Run } from '../../sim/run';
+import { COLS, nodeById, PATCH_EFFECT, PATCH_FOR, PATCH_NOTES, people, STARTS, type Outcome, type Run } from '../../sim/run';
 import type { ComboId, FileKind, HullKind, PatchId } from '../../sim/types';
 import { icon } from '../icons';
+import { ahead } from './ahead';
 import { ease } from './clock';
 import { fileKey } from './files';
 import { tileClass } from './fleet';
@@ -61,7 +62,10 @@ export async function outcomeCard(host: HTMLElement, outcome: Outcome, run: Run,
   const number = el('b', 'huge', count(aboard));
   const total = el('div', 'oc-total', el('h2', 'oc-title', run.at === null ? '' : nodeById(run, run.at).name),
     el('div', 'oc-people', number),
-    el('p', 'oc-gain', ...(gained ? [el('b', gained < 0 ? 'fewer' : '', `${gained > 0 ? '+' : ''}${count(gained)}`)] : []), ...(lost ? [`${count(lost)} lost`] : [])));
+    ...(gained || !lost ? [el('p', `oc-gain${gained < 0 ? ' fewer' : ''}`, gained ? `${gained > 0 ? '+' : ''}${count(gained)}` : '')] : []));
+  // The dead are counted: windows, as people are written everywhere, that go out one by one.
+  const dead = lost ? Array.from({ length: Math.min(12, Math.max(3, Math.round(Math.sqrt(lost / 15)))) }, () => el('i')) : [];
+  if (lost) total.append(el('p', 'oc-lost', el('span', 'went', ...dead), `${count(lost)} lost`));
   const dock = el('div', 'oc-dock'), stamps = el('div', 'oc-stamps');
   const strip = el('div', 'oc-strip', total, dock, stamps);
   const pct = el('span', 'pct'), tip = el('div', 'oc-tip', svg(LOGO_20, 'dlg-logo'), pct), bar = el('div', 'oc-install', el('i'), tip);
@@ -74,12 +78,17 @@ export async function outcomeCard(host: HTMLElement, outcome: Outcome, run: Run,
   const docking = outcome.freed.map((f, i) => ({ ...f, files: f.follows ? run.fleet[i + 1]?.files ?? [] : [], mine: false }));
   const own = run.fleet[0];
   if (gift && own && !docking.some((d) => d.name === gift.ship)) docking.push({ ...own, crew: 0, follows: true, mine: true });
-  dock.style.setProperty('--n', String(Math.max(3, docking.reduce((n, d) => n + (d.follows ? 1 : 0.7), 0))));
+  const share = (d: typeof docking[number]): number => (gift?.ship === d.name ? 1.5 : d.follows ? 1 : 0.68);
+  dock.style.setProperty('--n', String(Math.max(3, docking.reduce((n, d) => n + share(d), 0))));
+  dock.classList.toggle('parting', docking.some((d) => !d.follows));
+  const parting = outcome.freed.reduce((n, d) => n + (d.follows ? 0 : d.crew), 0);
+  if (parting) ahead.set(run, parting);
   const berths = docking.map((d) => {
     const bare = gift?.ship === d.name ? without(d.files, gift.files) : d.files;
     const pic = ship(opts, d.hull, d.mine ? 'mine' : 'freed', bare);
     const berth = el('div', `berth${d.follows ? '' : ' ahead'}`, pic.root, el('span', 'berth-name', d.name), ...(d.mine ? [] : [peopleTag(d.crew)]),
-      ...(d.follows ? [] : [svg('<svg viewBox="0 0 24 12" aria-hidden="true"><path d="M0 6h20M15 1l5 5-5 5" fill="none" stroke="currentColor" stroke-width="2"/></svg>', 'to-arrival')]));
+      ...(d.follows ? [] : [el('span', 'to-arrival', el('span', '', 'to '), 'Arrival')]));
+    berth.style.setProperty('--share', String(share(d)));
     dock.append(berth);
     return { berth, pic };
   });
@@ -95,6 +104,7 @@ export async function outcomeCard(host: HTMLElement, outcome: Outcome, run: Run,
   }
   number.textContent = count(outcome.people);
   total.classList.add('done');
+  if (lost) await goDark(screen, dead);
 
   const at = gift ? docking.findIndex((d) => d.name === gift.ship) : -1;
   if (gift && at >= 0) await build(screen, berths[at]!.berth, berths[at]!.pic, docking[at]!.files, gift.files);
@@ -103,7 +113,7 @@ export async function outcomeCard(host: HTMLElement, outcome: Outcome, run: Run,
   const times = new Map(outcome.combos.map((c) => [c, outcome.combos.filter((x) => x === c).length]));
   stamps.classList.toggle('many', times.size > 3);
   for (const [id, n] of times) {
-    const s = svg(stampHtml(id, true, n), 'stamp-in');
+    const s = svg(stampHtml(id, n), 'stamp-in');
     s.style.setProperty('--tilt', `${(stamps.children.length % 2 ? 1 : -1) * (2 + stamps.children.length * 2 % 5)}deg`);
     stamps.append(s);
     screen.sound('drop');
@@ -130,6 +140,7 @@ function without(files: readonly FileKind[], gift: readonly FileKind[]): FileKin
 /** The grateful crew's present: one machine after the other comes down on the deck. */
 async function build(screen: Screen, berth: HTMLElement, pic: Picture, files: readonly FileKind[], gift: readonly FileKind[]): Promise<void> {
   const row = el('div', 'gift');
+  row.dataset.theme = 'freed';
   berth.append(row);
   for (const [i, kind] of gift.entries()) {
     const machine = fileKey(kind);
@@ -143,6 +154,16 @@ async function build(screen: Screen, berth: HTMLElement, pic: Picture, files: re
     screen.sound('clang');
     pic.show(without(files, gift.slice(i + 1)));
     await screen.time.wait(0.2);
+  }
+  await screen.time.wait(0.6);                       // the prize of a whole region: nothing else moves while it is read
+}
+
+async function goDark(screen: Screen, windows: readonly HTMLElement[]): Promise<void> {
+  await screen.time.wait(0.25);
+  for (const w of windows) {
+    w.classList.add('out');
+    screen.sound('count');
+    await screen.time.wait(0.09);
   }
 }
 
@@ -178,6 +199,8 @@ export interface DeathOpts extends ScreenOpts {
   changelog: string;
   killer: string | null;             // "TWIN / gun.sys"
   lastCommand: string | null;        // "mv you.ai tug/"
+  /** The best this player had done before this run. Leave it out as long as there is nothing to compare with. */
+  best?: { home: number; systems: number };
   /** The run ended in an earlier visit and only the pick is left: straight to the backup's window. */
   pickOnly?: boolean;
 }
@@ -242,13 +265,17 @@ export async function deathScreen(host: HTMLElement, run: Run, opts: DeathOpts):
   }
   // Whoever was still aboard went down with you.
   const lost = run.lost + people(run) - run.safe;
-  const line = (sign: '+' | '-', label: string, value: string, cls = ''): HTMLElement => el('p', `log ${sign === '+' ? 'plus' : 'minus'}`, `${label} `, el('b', cls, value));
+  const line = (sign: '+' | '-', label: string, value: string, cls = '', ...more: HTMLElement[]): HTMLElement =>
+    el('p', `log ${sign === '+' ? 'plus' : 'minus'}`, `${label} `, el('b', cls, value), ...more);
+  /** One reason to fly again: it went further than ever, or there is a number to beat. */
+  const against = (now: number, best: number | undefined): HTMLElement[] =>
+    (best === undefined ? [] : now > best ? [el('span', 'best', 'best yet')] : [el('span', '', ` (best ${count(best)})`)]);
   const lines = [
     line('+', 'Restored:', `${opts.nextVersion} from backup`),
     ...(opts.killer ? [line('-', 'Updated by:', opts.killer, 'white')] : []),
     ...(opts.lastCommand ? [line('-', 'Last command:', opts.lastCommand)] : []),
-    line('+', 'Systems crossed:', String(run.battles)),
-    line('+', 'Already home:', run.safe ? count(run.safe) : 'nobody yet', run.safe ? 'amber' : ''),
+    line('+', 'Systems crossed:', String(run.battles), '', ...against(run.battles, opts.best?.systems)),
+    line('+', 'Already home:', run.safe ? count(run.safe) : 'nobody yet', run.safe ? 'amber' : '', ...against(run.safe, opts.best?.home)),
     ...(lost ? [line('-', 'Lost:', count(lost))] : []),
   ];
   const after = await backup(screen, opts, lines);
@@ -391,14 +418,14 @@ export async function homeScreen(host: HTMLElement, run: Run, opts: HomeOpts): P
   reply.body.append(el('p', '', '1 device could not be updated.'));
   const seconds = Math.floor(run.seconds);
   const stats: [string, string][] = [
-    ['Systems', String(Math.min(12, run.battles))],                    // Arrival itself is not a system
+    ['Systems', String(COLS)],                                         // all of them, Arrival included, as in the changelog
     ['Beats', count(run.beats)], ['Time', `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`], ['Lost', count(run.lost)], ['Home, all time', count(opts.total)],
   ];
   const found = (Object.entries(run.combos) as [ComboId, number][]).sort((a, b) => b[1] - a[1]);
   const last = el('h2', 'last-line'), ways = el('div', 'home-ways');
   const strip = el('div', 'home-strip',
     el('div', '', last, el('dl', 'stats', ...stats.map(([k, v]) => el('div', '', el('dt', '', k), el('dd', '', v))))),
-    el('div', 'album', ...found.map(([id, n]) => { const s = svg(stampHtml(id, true, n)); s.title = STAMPS[id].name; return s; })), ways);
+    el('div', 'album', ...found.map(([id, n]) => { const s = svg(stampHtml(id, n)); s.title = STAMPS[id].name; return s; })), ways);
   root.append(el('div', 'home-head', number, el('span', '', 'people home')), reply.root, el('div', 'home-ground', fleet, strip));
 
   let ready = false;

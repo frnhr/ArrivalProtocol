@@ -10,23 +10,26 @@ import { el, svg, type Screen } from './kit';
 const stem = (kind: FileKind): string => FILES[kind].name.slice(0, FILES[kind].name.indexOf('.'));
 const dots = (kind: FileKind): HTMLElement => el('span', 'fdots', ...Array.from({ length: FILES[kind].size }, () => el('i')));
 
-function dress<T extends HTMLElement>(e: T, kind: FileKind): T {
+/** Where the file is that a program works on. A folder window has it below, a folder lying on its side has it next door. */
+type Under = 'below' | 'to its right' | 'to its left';
+
+function dress<T extends HTMLElement>(e: T, kind: FileKind, under: Under): T {
   e.classList.add(`k-${kind}`);
   if (PROGRAM_BELOW.has(kind)) e.classList.add('program');
   e.dataset.tip = FILES[kind].name;
-  e.dataset.text = FILES[kind].blurb;
+  e.dataset.text = PROGRAM_BELOW.has(kind) ? FILES[kind].blurb.replace(' below', ` ${under}`) : FILES[kind].blurb;
   return e;
 }
 
 /** A file as one row of a folder window. */
 export function fileRow(kind: FileKind): HTMLElement {
   const { name } = FILES[kind];
-  return dress(el('div', 'frow', svg(icon(kind), 'fcell'), el('span', 'fname', stem(kind), el('em', '', name.slice(stem(kind).length))), dots(kind)), kind);
+  return dress(el('div', 'frow', svg(icon(kind), 'fcell'), el('span', 'fname', stem(kind), el('em', '', name.slice(stem(kind).length))), dots(kind)), kind, 'below');
 }
 
-/** A file as a key: the icon over its short name. */
-export function fileKey(kind: FileKind, tag: 'button' | 'span' = 'span'): HTMLElement {
-  return dress(el(tag, 'fkey', svg(icon(kind), 'fcell'), el('span', 'fname', stem(kind))), kind);
+/** A file as a key: the icon over its short name. Keys stand in a row, nose first on the left unless `under` says otherwise. */
+export function fileKey(kind: FileKind, tag: 'button' | 'span' = 'span', under: Under = 'to its right'): HTMLElement {
+  return dress(el(tag, 'fkey', svg(icon(kind), 'fcell'), el('span', 'fname', stem(kind))), kind, under);
 }
 
 /** One hover box for a whole screen: whatever carries data-tip explains itself under the pointer or the keyboard focus. */

@@ -1,7 +1,7 @@
 import type { NodeKind, NodeSpec } from '../../sim/encounters';
 import { HULLS } from '../../sim/files';
 import type { MapNode } from '../../sim/run';
-import { isShip, isWhite } from '../../sim/step';
+import { isShip, isWhite, typeName } from '../../sim/step';
 import type { Body, State } from '../../sim/types';
 import { fileKey } from './files';
 import { hullSvg } from './hulls';
@@ -24,23 +24,24 @@ export function badge(spec: NodeSpec): HTMLElement | null {
   return b && el('span', `badge badge-${spec.kind}`, svg(`<svg viewBox="0 0 16 16" aria-hidden="true">${b.glyph}</svg>`), kindWords(spec));
 }
 
-/** Identical ships share a line: seven drones are one line with "x7". */
-function grouped(bodies: Body[]): { body: Body; n: number }[] {
-  const out = new Map<string, { body: Body; n: number }>();
+interface Group { body: Body; n: number; crew: number }
+/** Identical ships share a line: seven drones are one line with "x7", though each of them has a number of its own. */
+function grouped(bodies: Body[]): Group[] {
+  const out = new Map<string, Group>();
   for (const b of bodies) {
-    const key = `${b.name}/${b.files.map((f) => f.kind).join()}`;
+    const key = `${typeName(b)}/${b.files.map((f) => f.kind).join()}`;
     const g = out.get(key);
-    if (g) g.n++; else out.set(key, { body: b, n: 1 });
+    if (g) { g.n++; g.crew += b.crew; } else out.set(key, { body: b, n: 1, crew: b.crew });
   }
   return [...out.values()];
 }
 const times = (n: number): HTMLElement[] => (n > 1 ? [el('em', '', `x${n}`)] : []);
 
-function line(body: Body, n: number): HTMLElement {
+function line({ body, n, crew }: Group): HTMLElement {
   const white = isWhite(body), theme: Theme = white ? 'white' : 'plain';
   const e = el('div', 'mf-line',
     svg(hullSvg(body.hull, white ? 'rival' : 'neutral', 'left'), 'mf-hull'),
-    el('span', 'mf-name', el('b', '', body.name, ...times(n)), ...(body.crew > 0 ? [peopleTag(body.crew)] : [])),
+    el('span', 'mf-name', el('b', '', n > 1 ? typeName(body) : body.name, ...times(n)), ...(crew > 0 ? [peopleTag(crew)] : [])),
     el('span', 'mf-files', ...body.files.map((f) => fileKey(f.kind))));
   e.dataset.theme = theme;
   return e;
@@ -62,7 +63,7 @@ export function manifest(node: MapNode, state: State | null, behind: boolean): H
   if (crew > 0) w.bar.append(peopleTag(crew));
   const hulls = there.filter((b) => isWhite(b) || isShip(b) || b.hull === 'drone');
   hulls.sort((a, b) => Number(isWhite(b)) - Number(isWhite(a)) || HULLS[b.hull].slots - HULLS[a.hull].slots);
-  for (const g of grouped(hulls)) w.body.append(line(g.body, g.n));
+  for (const g of grouped(hulls)) w.body.append(line(g));
   const cover = grouped(there.filter((b) => !hulls.includes(b)));
   if (cover.length) {
     const e = el('div', 'mf-cover', ...cover.map((g) => el('span', '',

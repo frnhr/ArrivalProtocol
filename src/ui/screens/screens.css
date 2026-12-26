@@ -105,7 +105,7 @@ button.fkey:hover { translate: 0 -3px; box-shadow: 0 0 0 2px var(--you), 0 6px 1
 
 /* --- title --- */
 .ap-title { perspective: 1400px; background: radial-gradient(60vw 46vh at 4% 104%, rgba(2, 8, 16, .82), transparent), linear-gradient(90deg, rgba(2, 8, 16, .5), transparent 55%); }
-.logo { position: absolute; left: 5.4vw; top: 9.5vh; font: 700 clamp(72px, 13.6vw, 236px)/.83 var(--display); letter-spacing: -.035em; color: #ffdfae; will-change: transform; }
+.logo { position: absolute; left: 5.4vw; top: 7vh; font: 700 min(13.6vw, 21vh, 236px)/.83 var(--display); letter-spacing: -.035em; color: #ffdfae; will-change: transform; }
 .word { display: block; } 
 .letter { display: inline-block; position: relative; color: transparent; background: linear-gradient(178deg, #fff0cf 12%, #ffc98f 38%, #ef8f72 58%, #a4527e 84%); -webkit-background-clip: text; background-clip: text; filter: drop-shadow(0 .03em 0 rgba(48, 12, 40, .85)) drop-shadow(0 .06em .12em rgba(0, 0, 0, .4)); animation: letter .7s cubic-bezier(.15, 1.1, .3, 1) backwards; animation-delay: calc(var(--i) * 38ms); }
 .letter::after { content: attr(data-c); position: absolute; inset: 0; color: var(--rival); -webkit-text-fill-color: var(--rival); clip-path: inset(0 calc(100% - 100% * clamp(0, var(--bleach, 0) * 15 - var(--i), 1)) 0 0); }
@@ -143,16 +143,7 @@ button.fkey:hover { translate: 0 -3px; box-shadow: 0 0 0 2px var(--you), 0 6px 1
 .restore-dlg { width: 440px; }
 
 /* --- opening film --- */
-.ap-film { cursor: pointer; } .ap-film.drawn { background: radial-gradient(120% 90% at 50% 120%, transparent, rgba(3, 7, 14, .35) 70%); }
-.film-fleet { position: absolute; inset: 0; animation: fleet-in 1.3s cubic-bezier(.1, .8, .2, 1) backwards; }
-.film-ship { position: absolute; transform: translate(-50%, -50%); }
-.film-ship path, .film-ship rect { transition: fill .18s; }
-.film-ship.taken > * { animation: taken .35s ease-out; }
-@keyframes fleet-in { from { opacity: 0; translate: -26vw 0; } }
-@keyframes taken { from { filter: brightness(3); scale: 1.06; } }
-.film-you { position: absolute; left: 12vw; bottom: 11vh; display: flex; align-items: center; gap: 16px; color: var(--you); font-size: 20px; font-weight: 700; opacity: 0; }
-.film-you.shown { opacity: 1; animation: rise .4s backwards; } .film-tug { width: 210px; } .film-icon svg { width: 40px; height: 40px; display: block; }
-.film-you .hull { filter: drop-shadow(0 0 22px rgba(63, 224, 255, .45)); }
+.ap-film { cursor: pointer; }
 .film-dlg { position: absolute; right: 7vw; bottom: 9vh; width: 520px; visibility: hidden; animation: none; } .film-dlg.shown { visibility: visible; animation: dlg-in .5s cubic-bezier(.2, 1.25, .35, 1); }
 .film-dlg .dlg-body { min-height: 116px; } .film-dlg p { opacity: 0; font-size: 26px; color: #1b2738; font-weight: 700; } .film-dlg p.shown { opacity: 1; animation: soft .4s backwards; }
 
@@ -189,8 +180,10 @@ button.fkey:hover { translate: 0 -3px; box-shadow: 0 0 0 2px var(--you), 0 6px 1
 .node.bleached .sign { background: #e3eaf5; border-color: #c3cfe0; color: #8293aa; }
 .node-entry .planet { filter: drop-shadow(0 0 26px rgba(134, 221, 127, .55)); }
 .node-entry .node-name { font: 700 22px/1 var(--display); color: #c5f2bb; top: calc(var(--r) * -1 - 42px); }
+.everywhere .node-entry:not(.selected) .node-name { color: #14522c; text-shadow: none; }
 .node-entry .badge { position: absolute; left: 0; top: calc(var(--r) + 6px); transform: translateX(-50%); }
-.safe { position: absolute; transform: translateX(-50%); }
+.safe { position: absolute; transform: translateX(-50%); } .safe .people { height: 23px; padding: 0 9px; border-radius: 3px; background: rgba(20, 12, 3, .82); }
+.plus { color: #a5e89c; animation: rise .3s backwards; }
 .map-ship { position: absolute; left: 0; top: 0; width: 0; height: 0; cursor: grab; filter: drop-shadow(0 4px 6px rgba(0, 0, 0, .8)); touch-action: none; }
 .map-ship.held { cursor: grabbing; }
 .map-ship .lead { position: absolute; translate: -50% -50%; padding: 14px 0; } .map-ship .lead .hull { filter: drop-shadow(0 0 9px rgba(63, 224, 255, .75)); }
@@ -200,7 +193,7 @@ button.fkey:hover { translate: 0 -3px; box-shadow: 0 0 0 2px var(--you), 0 6px 1
 
 .manifest { position: absolute; z-index: 4; }
 .manifest .fw-tab { font: 700 18px/1 var(--display); height: 29px; padding: 0 22px 0 12px; }
-.manifest .fw-head { gap: 5px; min-height: 29px; } .manifest .fw-body { padding: 5px 12px; min-width: 470px; }
+.manifest .fw-head { gap: 5px; min-height: 29px; } .manifest .fw-body { padding: 5px 12px; min-width: 470px; overflow: hidden auto; scrollbar-width: thin; touch-action: pan-y; }
 .manifest.far { pointer-events: none; } .manifest.far .fw-body { display: none; } .manifest.far .fw-tab { border-radius: 3px; }
 .mf-scan { height: 120px; background: repeating-linear-gradient(0deg, rgba(63, 224, 255, .12) 0 1px, transparent 1px 7px); position: relative; overflow: hidden; }
 .mf-scan::after { content: ''; position: absolute; inset: 0 0 auto; height: 34px; background: linear-gradient(transparent, rgba(63, 224, 255, .5)); animation: scan-loop .7s linear infinite; }
@@ -216,6 +209,11 @@ button.fkey:hover { translate: 0 -3px; box-shadow: 0 0 0 2px var(--you), 0 6px 1
 .mf-line .fname, .mf-cover .fname { letter-spacing: -.075em; }
 /* Cover never makes the window wider than the ships do. */
 .mf-cover { --key: 52px; width: 0; min-width: 100%; display: flex; flex-wrap: wrap; gap: 6px 16px; padding: 7px 0 5px; } .mf-cover > span { display: flex; align-items: center; gap: 3px; } .mf-rock { width: 26px; margin-right: 3px; }
+/* A crowded system: the icons alone, on low rows. */
+.compact .fw-body { min-width: 0; padding: 3px 10px; } .compact .fname { display: none; } .compact .mf-line[data-theme='white'] { --cell: #40526a; }
+.compact .mf-line { --key: 32px; grid-template-columns: 58px 84px 1fr; gap: 10px; min-height: 37px; } .compact .mf-cover { --key: 30px; padding: 5px 0 4px; } .compact .mf-line .fkey, .compact .mf-cover .fkey { height: 30px; }
+.compact .mf-line .fcell svg, .compact .mf-cover .fcell svg { width: 20px; height: 20px; } .compact .mf-line .k-update .fcell { margin: 2px; } .compact .mf-hull { width: 58px; } .compact .mf-hull svg { max-height: 30px; }
+.compact .mf-name { gap: 3px; font-size: 12px; } .compact .mf-name .people { font-size: 12px; } .compact .mf-name .people-mark { width: 13px; height: 10px; }
 .badge { display: inline-flex; align-items: center; gap: 6px; height: 21px; margin-bottom: 2px; padding: 0 8px; border-radius: 3px; font: 700 12px/1 var(--mono); background: #e8dcc0; color: #1c1a14; white-space: nowrap; }
 .badge svg { width: 13px; height: 13px; display: block; } .badge-entry { background: #86dd7f; color: #0a2412; }
 .badge-2 { background: var(--rival); color: #3a485c; border-radius: 11px; }
@@ -263,5 +261,29 @@ button.start:hover { border-color: var(--you); translate: 0 -3px; } .start[aria-
 .erase { position: relative; overflow: hidden; --hold: 0; } .erase:hover { border-color: var(--danger); } .erase::before { content: ''; position: absolute; inset: 0; background: var(--danger); transform-origin: left; scale: var(--hold) 1; } .erase span { position: relative; }
 
 @media (max-width: 1100px) {
-  .manifest .fw-body { min-width: 380px; } .start { width: 104px; } .start-ship { width: 96px; } .update-dlg { width: 500px; }
+  .manifest:not(.compact) .fw-body { min-width: 380px; } .start { width: 104px; } .start-ship { width: 96px; } .update-dlg { width: 500px; }
+}
+/* Laptops: the name of the game and 2.0's dialog both keep their whole selves. */
+@media (max-height: 740px) {
+  .update-dlg { width: 460px; } .update-dlg .dlg-body { grid-template-columns: 56px 1fr; padding: 18px 22px 20px; } .big-mark { width: 56px; height: 56px; } .update-dlg h2 { font-size: 22px; } .update-dlg p { font-size: 15px; } .update-dlg .install { margin-top: 12px; } .update-dlg .dlg-buttons { margin-top: 16px; }
+  .landed { bottom: 82px; } .landed b { font-size: 36px; } .title-foot { bottom: 26px; }
+}
+/* Phones held sideways (isShort in kit.ts): the title gives the dialog the right side, the map folds its dock into icons. */
+@media (max-height: 480px) {
+  .logo { font-size: min(8.4vw, 17vh); top: 5vh; white-space: nowrap; } .word { display: inline-block; } .word + .word { margin-left: .26em; }
+  .dlg-float { top: auto; bottom: 62px; right: 5vw; } .update-dlg { width: 380px; } .update-dlg .dlg-body { grid-template-columns: 1fr; padding: 14px 18px 16px; } .update-dlg .dlg-bar { height: 34px; } .big-mark { display: none; }
+  .landed { bottom: 68px; } .landed b { font-size: 30px; } .title-foot { bottom: 16px; }
+
+  .chart-top { top: 6px; height: 34px; gap: 8px; } .version, .daily, .people.big { height: 32px; } .people.big { font-size: 20px; }
+  .front-tag { top: 78px; padding: 4px 9px; font-size: 13px; }
+  .node:not(.open, .here, .node-entry) .node-name { display: none; } .node-name { top: calc(var(--r) + 9px); font-size: 12px; }
+  .node-entry .node-name { font-size: 15px; top: calc(var(--r) * -1 - 24px); } .sign { width: 18px; height: 18px; padding: 2px; } .sign svg { width: 12px; height: 12px; }
+  .boss-ship { width: 62px; left: -34px; top: -13px; } .map-ship .lead, .map-ship .escort { scale: .7; } .map-ship .escort { right: 22px; } .escort:nth-child(2) { top: -22px; } .escort:nth-child(3) { top: 8px; }
+  .safe .people { height: 20px; font-size: 12px; } .manifest .fw-head { gap: 6px; min-height: 36px; } .manifest .badge, .manifest .fw-head .people { margin-bottom: 6px; } .manifest .fw-tab { font-size: 16px; }
+  .chart:has(.compact) .front-tag { visibility: hidden; }
+  .compact .mf-line { min-height: 33px; } .compact .mf-line .fkey, .compact .mf-cover .fkey { height: 27px; } .compact .mf-cover { padding: 3px 0 2px; }
+  .go { min-height: 32px; margin: 0 0 4px 4px; padding: 0 18px; }
+  .fleet { bottom: 6px; gap: 8px; } .dock-pic { display: none; } .dock-ship .fw-tab { font-size: 12px; padding: 0 13px 0 8px; } .dock-ship .people { font-size: 12px; padding: 0 5px; gap: 4px; } .dock-ship .people-mark { width: 12px; height: 10px; } .strip { gap: 3px; padding: 4px; }
+  .fleet.tight .fkey, .fleet.tight .slot { height: 40px; } .dock-gone .fw-body { padding: 6px; } .dock-gone .btn { min-height: 28px; } .gone-bar { margin-top: 5px; }
+  .starts { padding-right: 4px; } .start { width: 78px; height: 66px; padding: 0 3px 6px; gap: 2px; font-size: 12px; } .start-ship { width: 68px; } .start-ship img { max-height: 40px; }
 }

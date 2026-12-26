@@ -1,4 +1,4 @@
-import type { Quality } from '../../game/contracts';
+import type { Settings } from '../../game/save';
 import type { FileKind } from '../../sim/types';
 import { fileKey, tips } from './files';
 import { count, el, folder, LOGO_20, peopleTag, Screen, showMuted, svg, type ScreenOpts } from './kit';
@@ -15,9 +15,16 @@ export interface PauseOpts extends ScreenOpts {
   signal?: AbortSignal;
 }
 
+function asDialog(screen: Screen, name: string): void {
+  screen.root.setAttribute('role', 'dialog');
+  screen.root.setAttribute('aria-modal', 'true');
+  screen.root.setAttribute('aria-label', name);
+}
+
 /** Your terminal, over a battle or the map: where you are, what you have, and three commands. Esc closes it again. */
 export async function pauseMenu(host: HTMLElement, opts: PauseOpts = {}): Promise<PauseChoice> {
   const screen = new Screen(host, 'pause', opts);
+  asDialog(screen, 'Paused');
   const w = folder('paused', 'mine', 'menu-win pause-win', opts.place ? [el('span', 'pm-place', opts.place)] : []);
   if (opts.files) w.body.append(el('div', 'pm-files', ...opts.files.map((k) => fileKey(k))));
   if (opts.people !== undefined || opts.install !== undefined) {
@@ -56,7 +63,6 @@ export async function pauseMenu(host: HTMLElement, opts: PauseOpts = {}): Promis
   return choice;
 }
 
-export interface Settings { music: number; effects: number; muted: boolean; reducedMotion: boolean; quality: Quality }
 export interface SettingsOpts extends ScreenOpts {
   /** After every change, with a fresh object. */
   onChange: (s: Settings) => void;
@@ -94,6 +100,7 @@ export async function settingsPanel(host: HTMLElement, current: Settings, opts: 
   };
   const sound = toggle('Sound', [['On', false], ['Off', true]], s.muted, setMuted);
 
+  asDialog(screen, 'Settings');
   const w = folder('settings', 'mine', 'menu-win settings-win');
   screen.root.append(w.root);
   screen.sound('open');

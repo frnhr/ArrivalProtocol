@@ -23,11 +23,8 @@ export const STAMPS: Record<ComboId, Stamp> = {
   regift: { name: 'Regift', ink: PINK, glyph: '<path d="M9 18h30v7H9zM12 25h24v14H12zM24 18v21"/><path d="M24 18c-10 0-10-10-4-9 3 0 4 5 4 9zM24 18c10 0 10-10 4-9-3 0-4 5-4 9z"/>' },
   pickpocket: { name: 'Pickpocket', ink: MOSS, glyph: '<path d="M9 22v10a8 8 0 0 0 8 8h14a8 8 0 0 0 8-8V22"/><path d="M9 22h7M32 22h7"/><path d="M18 28V7h8l5 5v16"/>' },
 };
-export const COMBO_IDS = Object.keys(STAMPS) as ComboId[];
 
-/** `found` false draws the blank square of an album that is still missing this one. */
-export function stampHtml(id: ComboId, found = true, times = 1): string {
+export function stampHtml(id: ComboId, times = 1): string {
   const s = STAMPS[id];
-  if (!found) return '<span class="stamp blank"><i>?</i></span>';
   return `<span class="stamp" style="--ink-of:${s.ink}"><svg viewBox="0 0 48 48" aria-hidden="true">${s.glyph}</svg><b>${s.name}</b>${times > 1 ? `<em>x${times}</em>` : ''}</span>`;
 }

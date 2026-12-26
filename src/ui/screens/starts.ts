@@ -36,12 +36,9 @@ export class StartPicker {
     const s = this.owned.find((q) => q.id === id);
     if (!s) throw new Error(`no starting hull ${id}`);
     if (this.owned[this.current] === s) return;
-    const ship = (): Run['fleet'][number] => ({ hull: s.hull, name: s.name, files: s.files.slice(), crew: 0 });
-    this.run.fleet = [ship()];
-    this.run.scouted = [ship()];                     // nothing has been fought yet: this is what the first board is dealt for
     this.screen.sound('snap');
-    this.paint();
     this.chosen(id);
+    this.paint();                                    // whoever owns the run has put it in that hull by now
   }
 
   private paint(): void {
