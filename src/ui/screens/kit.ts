@@ -39,6 +39,12 @@ window.addEventListener('keydown', (e) => {
   if (top.key(e)) { e.preventDefault(); e.stopImmediatePropagation(); }
 }, { capture: true });
 
+/** What lies under the top screen takes no click, no Tab and no focus: a press there would play on behind the menu. */
+function settle(): void { stack.forEach((s, i) => { s.root.inert = i < stack.length - 1; }); }
+
+/** A phone held sideways: the map and the title have a layout of their own for it. The style sheets ask the same question. */
+export const isShort = (): boolean => matchMedia('(max-height: 480px)').matches;
+
 /** Take every screen down without waiting for an answer: after an error, when nobody is left to give one. */
 export function closeScreens(): void { for (const s of [...stack]) s.destroy(); }
 
@@ -49,11 +55,13 @@ export class Screen {
   onKey: (e: KeyboardEvent) => boolean = () => false;
   private readonly listeners = new AbortController();
   private mute: HTMLButtonElement | null = null;
+  private readonly focusBefore = document.activeElement;
 
   constructor(host: HTMLElement, name: string, readonly opts: ScreenOpts) {
     this.root = el('section', `ap-screen ap-${name}${opts.reducedMotion ? ' reduced' : ''}`);
     host.append(this.root);
     stack.push(this);
+    settle();
   }
 
   get reduced(): boolean { return this.opts.reducedMotion ?? false; }
@@ -62,6 +70,21 @@ export class Screen {
 
   listen<K extends keyof WindowEventMap>(target: Window | HTMLElement, type: K, fn: (e: WindowEventMap[K]) => void): void {
     target.addEventListener(type, fn as EventListener, { signal: this.listeners.signal });
+  }
+
+  /**
+   * Follow the pointer of this press until it lets go. `end` is called exactly once: true for a release, false when the drag
+   * was called off, by the browser, by the screen going away or by the function this returns.
+   */
+  track(down: PointerEvent, move: (e: PointerEvent) => void, end: (released: boolean) => void): () => void {
+    const over = new AbortController(), { signal } = over;
+    const finish = (released: boolean): void => { if (signal.aborted) return; over.abort(); end(released); };
+    const mine = (fn: (e: PointerEvent) => void) => (e: PointerEvent): void => { if (e.pointerId === down.pointerId) fn(e); };
+    window.addEventListener('pointermove', mine(move), { signal });
+    window.addEventListener('pointerup', mine(() => finish(true)), { signal });
+    window.addEventListener('pointercancel', mine(() => finish(false)), { signal });
+    this.listeners.signal.addEventListener('abort', () => finish(false), { signal });
+    return () => finish(false);
   }
 
   key(e: KeyboardEvent): boolean {
@@ -163,6 +186,9 @@ export class Screen {
     const i = stack.indexOf(this);
     if (i >= 0) stack.splice(i, 1);
     this.root.remove();
+    settle();
+    // The keyboard goes back to where it was before this screen came up.
+    if (i === stack.length && this.focusBefore instanceof HTMLElement && this.focusBefore.isConnected) this.focusBefore.focus({ preventScroll: true });
   }
 }
 

@@ -3,7 +3,8 @@ import { ease } from './clock';
 import { ShipPicture, tips } from './files';
 import { FleetEditor } from './fleet';
 import { hullAspect, hullSvg } from './hulls';
-import { count, el, peopleTag, Screen, svg, type ScreenOpts } from './kit';
+import { ahead } from './ahead';
+import { count, el, isShort, peopleTag, Screen, svg, type ScreenOpts } from './kit';
 import { badge, farLabel, KIND_BADGE, kindWords, manifest } from './manifest';
 import { Scout } from './scout';
 import { StartPicker } from './starts';
@@ -18,19 +19,22 @@ export interface MapOpts extends ScreenOpts {
   onMenu?: () => Promise<'stay' | 'leave'>;
   /** Before the first jump: the hulls the player owns, to fly one of them instead. `locked` more are still to be found. */
   starts?: { owned: string[]; locked: number };
+  /** One was picked: put the run in it. The map shows whatever the run says afterwards. */
   onStart?: (id: string) => void;
   muted?: boolean;
   onMute?: () => boolean;            // toggles and returns whether it is muted now
 }
 
-const DOCK = 222;                                    // px the fleet keeps at the bottom
+const DOCK = 222, DOCK_SHORT = 88;                   // px the fleet keeps at the bottom
 const CYAN = '#3fe0ff';
+const FACE = '700 30px "Chakra Petch"', FACE_WAIT = 600;    // the type of the names painted into the sky; ms a map waits for it
+const OPENING = 0.7;                                 // seconds the chart takes to open
 const LINGER = 0.28;                                 // seconds a window waits for the pointer to come over from its system
 
 /** "2026-12-25" as "25 Dec". */
 const dayOf = (date: string): string => new Date(`${date}T00:00:00Z`).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' });
 
-/** The white front at another moment of this run, in columns. */
+/** The white front when the bar says `install`, in columns. */
 const frontAt = (run: Run, install: number): number => frontCol({ ...run, install });
 
 /** Sky and planets take a quarter of a second to paint and a run opens the map a dozen times. */
@@ -54,9 +58,14 @@ function paint(run: Run, chart: Chart, dpr: number): NonNullable<typeof painted>
 
 /** The star chart. Resolves with the id of the system the player jumps to, or null when they left through the menu. */
 export async function mapScreen(host: HTMLElement, run: Run, opts: MapOpts = {}): Promise<number | null> {
-  // The region names are painted into the sky, so the face must be there first.
-  await document.fonts.load('700 30px "Chakra Petch"');
-  return new Promise((resolve) => { new StarChart(host, run, opts, resolve); });
+  // The region names are painted into the sky, so their face should be there first. It may be slow, or blocked for good: the
+  // map opens all the same, and repaints if the face still comes.
+  const face = document.fonts.load(FACE).then(() => true, () => false);
+  const inTime = await Promise.race([face.then(() => true), new Promise<false>((r) => { setTimeout(() => r(false), FACE_WAIT); })]);
+  return new Promise((resolve) => {
+    const chart = new StarChart(host, run, opts, resolve);
+    if (!inTime) void face.then((came) => { if (came) { painted = null; chart.repaint(); } });
+  });
 }
 
 class StarChart {
@@ -74,12 +83,13 @@ class StarChart {
   private readonly bosses = new Map<number, ShipPicture>();
 
   private chart!: Chart;
+  private dock = DOCK;
   private lanes!: CanvasRenderingContext2D;
   private field!: WhiteField;
   private lanePaths!: { a: MapNode; b: MapNode; path: Path2D; open: boolean; used: boolean }[];
   private nodes: HTMLButtonElement[] = [];
 
-  private front: number;                             // drawn position of the white front, in columns
+  private install: number;                           // what the bar says on the chart: the white front stands there
   private hover: MapNode | null = null;
   private letGoAt = Infinity;                        // when the hovered system is forgotten, on this screen's clock
   private selected: MapNode | null = null;
@@ -90,7 +100,9 @@ class StarChart {
   private shipAt = 0;                                // 0..1 along the lane being flown
   private shipTo: MapNode | null = null;
   private busy = false;
-  private readonly end: number;                      // the front at 100%
+  private paused = false;                            // the menu is open
+  private pulling: (() => void) | null = null;       // the ship is under the pointer: this lets it drift back
+  private pressedBy = '';                            // what made the last press on a system: mouse, touch or pen
   private drawnFront = NaN;
   private nextBoil = 0;
   private clock = 0;
@@ -100,20 +112,21 @@ class StarChart {
   constructor(host: HTMLElement, private readonly run: Run, private readonly opts: MapOpts, private readonly resolve: (id: number | null) => void) {
     this.screen = new Screen(host, 'map', opts);
     this.open = choices(run);
-    const to = frontCol(run);
-    this.end = frontAt(run, 100);
-    this.front = opts.installBefore === undefined ? to : frontAt(run, opts.installBefore);
+    this.install = opts.installBefore ?? run.install;
+    const arriving = ahead.get(run) ?? 0;
+    ahead.delete(run);
     this.scout = new Scout(run, () => this.refreshManifest());
 
     const menu = this.screen.button('Menu', 'menu', () => { void this.menu(); });
     menu.append(el('kbd', '', 'Esc'));
     this.peopleNow.querySelector('b')!.textContent = count(people(run));
-    this.safeTag.querySelector('b')!.textContent = count(run.safe);
+    this.safeTag.querySelector('b')!.textContent = count(run.safe - arriving);
     const top = el('header', 'chart-top', el('span', 'version', run.version),
       ...(run.daily ? [el('span', 'daily', `daily ${dayOf(run.daily)}`)] : []), this.peopleNow, el('span', 'gap'),
       ...(opts.onMute ? [this.screen.speaker(opts.muted ?? false, opts.onMute)] : []), menu);
     if (run.at === null && opts.starts && opts.starts.owned.length + opts.starts.locked > 1) {
       this.starts = new StartPicker(this.screen, run, opts.starts, (id) => {
+        this.fleet.letGo();
         opts.onStart?.(id);
         this.fleet.render();
         this.fleetChanged();
@@ -125,6 +138,7 @@ class StarChart {
       back: (ship) => { this.away.delete(ship); this.safeTag.querySelector('b')!.textContent = count(run.safe); },
     }, this.starts?.root ?? null);
     this.screen.root.append(this.area, top, this.fleet.root);
+    this.fleet.render();
     tips(this.screen);
     this.build();
     this.screen.listen(window, 'resize', () => this.build());
@@ -133,7 +147,7 @@ class StarChart {
     this.screen.time.frame((dt) => this.frame(dt));
     // One way on is no choice: its report is open and the first press goes there.
     if (this.open.length === 1) this.select(this.open[0]!);
-    void this.intro(to);
+    void this.intro(arriving);
   }
 
   private fleetChanged(): void {
@@ -144,10 +158,14 @@ class StarChart {
 
   // --- building ----------------------------------------------------------------------------------------------------
 
+  /** The type of the region names arrived after all. */
+  repaint(): void { if (this.screen.root.isConnected) this.build(); }
+
   private build(): void {
-    const { run, area } = this;
-    const w = Math.max(900, window.innerWidth), h = window.innerHeight, dpr = Math.min(2, window.devicePixelRatio);
-    this.chart = { ...layout(run, w, h - DOCK), h };
+    const { run, area } = this, short = isShort();
+    const w = Math.max(short ? 640 : 900, window.innerWidth), h = window.innerHeight, dpr = Math.min(2, window.devicePixelRatio);
+    this.dock = short ? DOCK_SHORT : DOCK;
+    this.chart = { ...layout(run, w, h - this.dock, short), h };
     const { sky, planets } = paint(run, this.chart, dpr);
     const white = el('canvas', 'chart-white');
     this.field = new WhiteField(white, run, this.chart, dpr);
@@ -166,7 +184,7 @@ class StarChart {
     this.nodes = run.nodes.map((n) => this.node(n, planets[n.id]!, openIds.has(n.id)));
     const home = this.chart.spots[run.nodes.length - 1]!;
     const safe = el('div', 'safe', this.safeTag);
-    safe.style.left = `${home.x}px`; safe.style.top = `${home.y + home.r + 30}px`;
+    safe.style.left = `${home.x}px`; safe.style.top = `${home.y + home.r + 32}px`;
     area.replaceChildren(sky, white, lanes, this.frontTag, ...this.nodes, safe, this.ship);
     this.drawnFront = NaN;
     this.drawShip();
@@ -191,7 +209,13 @@ class StarChart {
     b.addEventListener('pointerenter', () => { this.hover = n; this.letGoAt = Infinity; this.settleFocus(); });
     b.addEventListener('pointerleave', () => { if (this.hover === n) this.letGoAt = this.clock + LINGER; });
     if (open) {
-      b.addEventListener('click', () => { if (this.selected === n) void this.go(n); else this.select(n); });
+      b.addEventListener('pointerdown', (e) => { this.pressedBy = e.pointerType; });
+      // A mouse has read the report before it presses, so one click jumps. A finger or a key opens it first. (The click that
+      // closed the last screen may come twice: while the chart still opens, a mouse only chooses, too.)
+      b.addEventListener('click', (e) => {
+        const read = e.detail > 0 && this.pressedBy === 'mouse' && this.shown === n && this.clock > OPENING;
+        if (read || this.selected === n) void this.go(n); else this.select(n);
+      });
       // Walking there with Tab selects. (A mouse press focuses too, but its click is still to come.)
       b.addEventListener('focus', () => { if (b.matches(':focus-visible') && this.selected !== n) { this.hover = null; this.select(n); } });
     }
@@ -275,6 +299,8 @@ class StarChart {
 
   private report(n: MapNode): HTMLElement {
     const w = manifest(n, this.scout.report(n), overrun(this.run, n));
+    // A finger has nothing to press twice on a chart this small: the way there is in the window.
+    if (isShort()) w.querySelector('.fw-head')!.append(this.screen.button('Jump', 'primary go', () => { void this.go(n); }));
     // Coming over to read a file keeps the window up.
     w.addEventListener('pointerenter', () => { this.letGoAt = Infinity; });
     w.addEventListener('pointerleave', () => { if (this.hover) this.letGoAt = this.clock + LINGER; });
@@ -292,13 +318,25 @@ class StarChart {
 
   /** Beside the system, on the side with room, never over the dock. */
   private placeWindow(n: MapNode, w: HTMLElement): void {
-    const s = this.chart.spots[n.id]!;
-    const gap = s.r + 54, room = this.chart.w - w.offsetWidth - 10;
-    const right = s.x + gap < room || s.x < this.chart.w / 2;
-    const x = right ? Math.min(room, s.x + gap) : Math.max(10, s.x - gap - w.offsetWidth);
-    const y = Math.max(112, Math.min(this.chart.h - DOCK - w.offsetHeight - 6, s.y - w.offsetHeight * 0.4));
-    w.style.left = `${Math.round(x)}px`; w.style.top = `${Math.round(y)}px`;
-    w.dataset.side = right ? 'right' : 'left';
+    const s = this.chart.spots[n.id]!, short = isShort(), gap = s.r + (short ? 26 : 54);
+    const tag = this.tagX(frontAt(this.run, this.run.install));
+    const side = (): { right: boolean; x: number; top: number } => {
+      const room = this.chart.w - w.offsetWidth - 10;
+      const right = s.x + gap < room || s.x < this.chart.w / 2;
+      const x = right ? Math.min(room, s.x + gap) : Math.max(10, s.x - gap - w.offsetWidth);
+      // Clear of what 2.0 says at the head of its front.
+      const top = short ? 54 : x < tag + 170 && x + w.offsetWidth > tag ? 142 : 112;
+      return { right, x, top };
+    };
+    const bottom = this.chart.h - this.dock - 6;
+    w.classList.toggle('compact', short);
+    let at = side();
+    if (w.offsetHeight > bottom - at.top) { w.classList.add('compact'); at = side(); }     // a crowded system: icons will do
+    const body = w.querySelector<HTMLElement>('.fw-body')!;
+    body.style.maxHeight = `${bottom - at.top - body.offsetTop}px`;
+    const y = Math.max(at.top, Math.min(bottom - w.offsetHeight, s.y - w.offsetHeight * 0.4));
+    w.style.left = `${Math.round(at.x)}px`; w.style.top = `${Math.round(y)}px`;
+    w.dataset.side = at.right ? 'right' : 'left';
   }
 
   private key(e: KeyboardEvent): boolean {
@@ -324,7 +362,7 @@ class StarChart {
   }
 
   private dragShip(down: PointerEvent): void {
-    if (this.busy) return;
+    if (this.busy || this.pulling) return;
     down.preventDefault();
     this.screen.sound('pick');
     this.ship.classList.add('held');
@@ -342,18 +380,14 @@ class StarChart {
       this.shipAt = at;
       this.placeShip();
     };
-    const onUp = (): void => {
-      window.removeEventListener('pointermove', onMove);
-      window.removeEventListener('pointerup', onUp);
-      window.removeEventListener('pointercancel', onUp);
+    this.pulling = this.screen.track(down, onMove, (released) => {
+      this.pulling = null;
       this.ship.classList.remove('held');
-      if (this.shipTo && this.shipAt > 0.5) { void this.go(this.shipTo); return; }
+      if (this.busy) return;                         // it is on its way already
+      if (released && this.shipTo && this.shipAt > 0.5) { void this.go(this.shipTo); return; }
       const back = this.shipAt;
-      void this.screen.time.tween(0.25, (t) => { this.shipAt = back * (1 - ease.out(t)); this.placeShip(); }).then(() => { this.shipTo = null; });
-    };
-    window.addEventListener('pointermove', onMove);
-    window.addEventListener('pointerup', onUp);
-    window.addEventListener('pointercancel', onUp);
+      void this.screen.time.tween(0.25, (t) => { this.shipAt = back * (1 - ease.out(t)); this.placeShip(); }).then(() => { if (!this.busy) this.shipTo = null; });
+    });
   }
 
   // --- moments -----------------------------------------------------------------------------------------------------
@@ -369,22 +403,42 @@ class StarChart {
     });
   }
 
-  private async intro(to: number): Promise<void> {
+  private async intro(arriving: number): Promise<void> {
     this.screen.sound('open');
-    await this.iris(this.from, 0.7, true);
-    if (this.screen.reduced) this.front = to;
-    if (this.front >= to) return;
-    const from = this.front;
+    await this.iris(this.from, OPENING, true);
+    if (arriving) void this.arrive(arriving);
+    const from = this.install, to = this.run.install;
+    if (this.screen.reduced) this.install = to;
+    if (this.install >= to) return;
     let tick = 0;
     await this.screen.time.tween(1.4, (t) => {
-      this.front = from + (to - from) * ease.inOut(t);
+      this.install = from + (to - from) * ease.inOut(t);
       if (Math.floor(t * 9) > tick) { tick = Math.floor(t * 9); this.screen.sound('count'); }
     });
   }
 
-  private async menu(): Promise<void> {
-    if (await this.opts.onMenu?.() === 'leave') this.close(null);
+  /** The ships that could not follow you out of the last battle land: they were not lost. */
+  private async arrive(n: number): Promise<void> {
+    const plus = el('b', 'plus', `+${count(n)}`), tag = this.safeTag.querySelector('b')!;
+    this.safeTag.append(plus);
+    await this.screen.time.wait(0.5);
+    await this.screen.roll(tag, this.run.safe - n, this.run.safe, 0.9);
+    tag.textContent = count(this.run.safe);
+    await this.screen.time.wait(3);
+    plus.remove();
   }
+
+  private async menu(): Promise<void> {
+    if (this.busy || this.paused) return;
+    this.paused = true;
+    this.putDown();
+    const answer = await this.opts.onMenu?.();
+    this.paused = false;
+    if (answer === 'leave') this.close(null);
+  }
+
+  /** Whatever the pointer still holds goes back: its release must not reach into what comes next. */
+  private putDown(): void { this.fleet.letGo(); this.pulling?.(); }
 
   private close(result: number | null): void {
     this.scout.close();
@@ -393,14 +447,15 @@ class StarChart {
   }
 
   private async go(n: MapNode): Promise<void> {
-    if (this.busy) return;
+    if (this.busy || this.paused) return;
     this.busy = true;
+    this.putDown();
+    const start = this.shipTo === n ? this.shipAt : 0;
     this.show(n);
     this.routeAt = 1;
     this.shipTo = n;
     this.screen.sound('patch');
     this.screen.root.classList.add('going');
-    const start = this.shipAt;
     await this.screen.time.tween(this.screen.reduced ? 0.1 : 0.85 * (1 - start) + 0.1, (t) => { this.shipAt = start + (1 - start) * ease.inOut(t); this.placeShip(); });
     await this.iris(this.chart.spots[n.id]!, 0.45, false);
     this.close(n.id);
@@ -429,7 +484,7 @@ class StarChart {
   private frame(dt: number): void {
     this.clock += dt;
     if (this.clock > this.letGoAt) { this.letGoAt = Infinity; this.hover = null; this.settleFocus(); }
-    const frontX = this.frontX();
+    const frontX = this.frontX(frontAt(this.run, this.install));
     const moved = frontX !== this.drawnFront;
     // The edge boils in steps, like something being written: ten times a second is plenty while it stands still.
     if (moved || (!this.screen.reduced && this.clock > this.nextBoil)) {
@@ -438,20 +493,22 @@ class StarChart {
     }
     if (moved) {
       this.drawnFront = frontX;
-      const percent = Math.round((this.front + 1.5) / 13 * 100);
-      this.frontTag.textContent = percent >= 100 ? '2.0 is everywhere' : `2.0  ${percent}%`;
-      this.frontTag.style.transform = `translateX(${Math.round(Math.max(8, frontX - (percent >= 100 ? 150 : 62)))}px)`;
-      this.nodes.forEach((b, i) => b.classList.toggle('bleached', this.chart.spots[i]!.x < frontX - 40));
+      const everywhere = this.install >= 100;
+      this.frontTag.textContent = everywhere ? '2.0 is everywhere' : `2.0  ${Math.round(this.install)}%`;
+      this.frontTag.style.transform = `translateX(${this.tagX(frontAt(this.run, this.install))}px)`;
+      this.area.classList.toggle('everywhere', everywhere);
+      // Arrival keeps its colours whatever happens.
+      this.nodes.forEach((b, i) => b.classList.toggle('bleached', i < this.nodes.length - 1 && this.chart.spots[i]!.x < frontX - 40));
     }
     this.drawLanes(dt, frontX);
   }
 
-  /** Where the white field ends. The last step is longer: at 100% it stands at the edge of Arrival. */
-  private frontX(): number {
-    const x = this.chart.colX(this.front) + 26, home = this.chart.spots[this.run.nodes.length - 1]!;
-    const last = Math.max(0, Math.min(1, this.front - this.end + 1));
-    return x + (home.x - home.r * 0.4 - x) * last;
+  /** Where the white field ends. The last step takes the whole sky: at 100% only Arrival itself is left. */
+  private frontX(front: number): number {
+    const x = this.chart.colX(front) + 26, last = Math.max(0, Math.min(1, front - frontAt(this.run, 100) + 1));
+    return x + (this.chart.w + 130 - x) * last;
   }
+  private tagX(front: number): number { return Math.round(Math.max(8, Math.min(this.chart.w - 170, this.frontX(front) - 62))); }
 
   private drawLanes(dt: number, frontX: number): void {
     const { lanes: g, chart, run } = this;
