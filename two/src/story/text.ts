@@ -44,7 +44,7 @@ const BRIEFS: Record<ShipId, ShipBrief> = {
     ],
   },
   'anna-merrill': {
-    id: 'anna-merrill', ship: 'ANNA MERRILL', kind: 'Ore carrier', crew: 6, silent: 'Silent for 204 days', pass: 'She hits the Moon on this pass.',
+    id: 'anna-merrill', ship: 'ANNA MERRILL', kind: 'Ore carrier', crew: 7, silent: 'Silent for 204 days', pass: 'She hits the Moon on this pass.',
     lines: [
       'Last message: a storm warning, acknowledged.',
       'Two ways forward: the port gallery and the ore hold.',
@@ -54,7 +54,7 @@ const BRIEFS: Record<ShipId, ShipBrief> = {
     ],
   },
   tallow: {
-    id: 'tallow', ship: 'TALLOW', kind: 'Hospital tender', crew: 9, silent: 'Silent for 88 days', pass: 'She hits the Moon on this pass.',
+    id: 'tallow', ship: 'TALLOW', kind: 'Hospital tender', crew: 10, silent: 'Silent for 88 days', pass: 'She hits the Moon on this pass.',
     lines: [
       'Last message: a request for scrubbers.',
       'The ward is sealed from inside. Three people are breathing.',
@@ -98,7 +98,7 @@ export const ORDER_TEXT: Record<Order, { name: string; does: string; costs: stri
 };
 export const HELM = { question: 'ONE ORDER. IT CANNOT BE CHANGED.', ride: 'RIDE IN', none: 'NO ORDER GIVEN.' };
 export const UPGRADE_TEXT: Record<UpgradeId, { name: string; line: string }> = {
-  round: { name: 'THIRD ROUND', line: 'Three rounds a mission each, not two.' },
+  round: { name: 'SECOND ROUND', line: 'Two rounds a mission each, not one.' },
   cage: { name: 'SECOND CAGE', line: 'The cage holds two guests.' },
   file: { name: 'SECOND FILE', line: 'Each person takes two files from the store.' },
   burn: { name: 'LONGER BURN', line: 'Seven turns to reach the airlock, not five.' },

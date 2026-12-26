@@ -21,7 +21,7 @@ The `eye` of a held room shows whoever is in it to every standing suit aboard.
 else it lands on top. What a suit takes and cannot hold falls to its room, even into a full one: only shots destroy files.
 
 **Lock in a suit.** The joints seal at once: that suit does nothing more. At the start of its next turn it throws the lock to the floor and
-that turn is gone. The lock is then a file of that room, so the room is sealed. A person who boards with a `lock` loses the first turn.
+that turn is gone. A suit that threw one last turn cannot be given another this turn (`unit.threw`): a lock buys every other turn. The lock is then a file of that room, so the room is sealed. A person who boards with a `lock` loses the first turn.
 
 **Venting** costs one action of the next turn, once, however often it happens. `air` put into a room works from the second round's end.
 
@@ -32,6 +32,12 @@ nothing. Pulled out in time they are ours again and act from the next turn. Dead
 the guest of someone alive kills them. A person who dies of anything else is a body and can be signed in.
 
 **Survivors** join when any of ours, or our camera, sees them, with their lamp off, and act from the next turn.
+
+**Taking.** A file is taken only with the first action of their turn, so by a suit that began it next to someone: one file a turn each. An
+empty folder is signed with either action.
+
+**A shot** burns the top file and ends the shooter's turn. Every suit in connected air that hears it moves one action at once, on our turn: it
+comes (or copies guest into a body beside it), but never takes or signs in a person. Shots from `hold` do not call them: it is their turn.
 
 **Their turn.** Suits on the desk's screen act first, nearest to a living person first; then the rest in the same way. That is what makes
 the forecast a promise. Each does both actions before the next one begins. Among people equally near by foot, the one straight in front.
@@ -46,7 +52,7 @@ standing on a body, or filling its folder, keeps it down. A new guest lands on t
 **Lost suits.** `could` always contains the true tile. It grows by the furthest two walks, ignores the dark (so it may be too wide), loses
 every tile the desk sees, and is cut to one room when the suit is heard. Hearing needs one of ours in the same connected air.
 
-**The end.** `ride` is possible on any turn of ours after `dock`, or `rules.dockTurns` turns after it if that is set (it is not by default);
+**The end.** `ride` is possible `rules.dockTurns` turns after `dock` (4 on every ship; `rideIn` says how many are left);
 the clock running out docks her in any case. Whoever is still signed in when she docks
 or burns is dead, and their guest is aboard. After `burn` a guest in the airlock comes along too. The cage comes home unless the ship is
 lost. With nobody of ours left to act the mission ends at once, with the order that was given, or as lost.

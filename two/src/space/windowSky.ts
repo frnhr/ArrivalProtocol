@@ -46,7 +46,7 @@ export async function windowSky(renderer: THREE.WebGLRenderer, o: { assets?: str
     // both slopes live in one picture here
     fragmentShader: end(moonFrag.replace('textureGrad(tSy, uv, gx, gy).r', 'textureGrad(tSy, uv, gx, gy).g').replace('float det = uRelief > 0.5 ? smoothstep(6.0, 0.8, px) : 0.0;', 'float det = smoothstep(9.0, 1.5, px);').replace('uniform float uRelief;', 'uniform float uRelief, uMoonGain;').replace('vec4(c * cover, cover)', 'vec4(c * uMoonGain * cover, cover)')) }));
   const mesh = new THREE.Group(); mesh.name = 'window-sky'; mesh.add(stars, moon); stars.renderOrder = -1001; moon.renderOrder = -1000; for (const q of [stars, moon]) q.frustumCulled = false;
-  moon.onBeforeRender = (r, _s, cam) => { const h = (r.getRenderTarget()?.height ?? r.domElement.height) || 900; mu.uPixel.value = cam instanceof THREE.PerspectiveCamera ? 2 * Math.tan(cam.fov * Math.PI / 360) / h : 0.001; };
+  moon.onBeforeRender = (r, _s, cam) => { const h = (r.getRenderTarget()?.height ?? r.domElement.height) || 900; mu.uPixel.value = cam instanceof THREE.PerspectiveCamera ? 2 * Math.tan(Math.abs(cam.fov) * Math.PI / 360) / h : 0.001; };
 
   const toward = (o.toward ?? new THREE.Vector3(0.62, -0.42, -0.66)).clone().normalize(), sun = new THREE.Vector3(-0.35, 0.5, 0.6).normalize(), gain = { moon: 1, stars: 1 };
   const far = (turns: number): number => 1.28 + 0.14 * Math.max(0, turns) ** 2; // distance in Moon radii: she falls faster and faster

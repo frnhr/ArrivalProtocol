@@ -13,7 +13,7 @@ export const DECKS: Record<ShipId, Deck> = { kestrel: KESTREL, 'anna-merrill': A
 export const DESK_ID = 'desk';
 export type Pack = { person: string; files: FileKind[] };
 
-const CLOCK: Record<ShipId, number> = { kestrel: 10, 'anna-merrill': 14, tallow: 14, threshold: 16 };
+const CLOCK: Record<ShipId, number> = { kestrel: 11, 'anna-merrill': 12, tallow: 12, threshold: 13 };
 const TEAM_AT: Record<ShipId, Tile[]> = {
   kestrel: [[3, 5], [2, 4], [1, 5]],
   'anna-merrill': [[3, 3], [2, 4], [2, 2]],
@@ -24,7 +24,7 @@ const TEAM_AT: Record<ShipId, Tile[]> = {
 export function rulesFor(c: Campaign): Rules {
   const has = (u: Campaign['upgrades'][number]): boolean => c.upgrades.includes(u);
   return {
-    rounds: has('round') ? 3 : 2,
+    rounds: has('round') ? 2 : 1,
     reach: has('reach') ? 4 : 3,
     walk: 2,
     perMotor: 3,
@@ -34,6 +34,7 @@ export function rulesFor(c: Campaign): Rules {
     hold: c.ship > 0 || c.watch > 1,
     rollCall: 3,
     signing: c.ship > 0 || c.watch > 1,
+    dockTurns: 4,
   };
 }
 
@@ -57,8 +58,8 @@ const living = (at: Tile, side: Side, files: FileKind[]): Draft => ({ kind: 'sur
 const kestrelFirst = (): Plan => ({
   units: [
     body([6, 5], 2, ['motor', 'air']),
-    standing([12, 4], 0, ['motor', 'light']),
-    standing([28, 4], 0, ['air', 'motor', 'light'], 'rigger'),
+    standing([11, 4], 0, ['motor', 'light', 'motor']),
+    standing([24, 4], 0, ['air', 'motor', 'light', 'motor'], 'rigger'),
     living([9, 1], 1, ['light', 'air']),
   ],
   rooms: { airlock: ['light', 'air'], corridor: ['air'], cabins: ['lock', 'air'], hold: ['motor'], bridge: ['light', 'air', 'guest'] },
@@ -85,16 +86,17 @@ function annaMerrill(r: Random): Plan {
   return {
     units: [
       body(at([[9, 0], [12, 1], [7, 1]]), face(r), ['motor', 'eye']),
-      standing(at([[21, 1], [23, 0], [18, 1]]), 0, ['light', 'motor', 'eye']),
+      standing(at([[21, 1], [23, 0], [18, 1]]), 0, ['motor', 'eye'], 'lampless'),
       standing(at([[13, 6], [14, 7], [10, 6]]), 0, ['motor', 'light', 'air']),
-      standing(at([[21, 6], [19, 4], [22, 5]]), r.pick<Side>([0, 1]), ['motor', 'eye'], 'lampless'),
+      standing(at([[21, 6], [19, 4], [22, 5]]), r.pick<Side>([0, 1]), ['motor', 'eye', 'air'], 'lampless'),
       standing(at([[29, 5], [28, 4], [30, 4]]), 0, ['light', 'eye', 'motor', 'air'], 'rigger'),
       living(at([[6, 3], [8, 4], [7, 4]]), 1, ['air']),
+      body(at([[27, 3], [28, 5], [27, 4]]), face(r), ['light', 'air', 'motor']),
     ],
     rooms: {
-      airlock: ['light', 'air'], gallery: ['air'], cabins: ['lock', 'air'], galley: guard === 'galley' ? ['guest', 'eye', 'air'] : ['eye', 'light', 'air'],
+      airlock: ['light', 'air'], gallery: ['air'], cabins: ['lock', 'air'], galley: guard === 'galley' ? ['guest', 'eye', 'air'] : ['eye', 'air'],
       service: ['air'], engine: r.pick<FileKind[]>([['motor', 'lock', 'light'], ['motor', 'motor', 'light']]),
-      hold: guard === 'hold' ? ['guest', 'eye', 'air'] : ['light', 'air'], bridge: ['light', 'air'],
+      hold: guard === 'hold' ? ['guest', 'eye', 'air'] : ['air'], bridge: ['air'],
     },
     sun: { phase: r.int(5), cycle: 5, on: 3 },
   };
@@ -106,11 +108,12 @@ function tallow(r: Random): Plan {
     units: [
       living([8, 6], 1, []), living([11, 6], 1, []), living([7, 7], 3, []),
       body(at([[7, 4], [7, 3], [6, 9]]), face(r), ['air', 'motor']),
-      body(at([[19, 10]]), face(r), ['air', 'light']),
-      body(at([[15, 3], [16, 3]]), face(r), ['air', 'eye']),
-      standing(at([[16, 4], [12, 4]]), 0, ['light', 'motor', 'air']),
-      standing(at([[20, 10], [20, 9], [18, 10]]), 0, ['motor', 'air', 'light', 'motor']),
+      standing(at([[21, 6], [19, 6]]), 1, ['motor', 'light']),
+      standing(at([[15, 3], [16, 3]]), 0, ['motor', 'eye'], 'lampless'),
+      standing(at([[14, 4], [12, 4]]), 0, ['light', 'motor', 'air']),
+      body(at([[25, 8], [26, 5], [25, 6]]), face(r), ['motor', 'air', 'light']),
       standing(at([[27, 6], [24, 8]]), 0, ['light', 'eye', 'motor', 'air'], 'rigger'),
+      body(at([[11, 9], [13, 10]]), face(r), ['light', 'motor']),
     ],
     rooms: {
       airlock: ['light', 'air'], port: [], starboard: ['light'], theatre: ['light', 'motor'], ward: ['lock', 'air', 'light'],
@@ -129,7 +132,7 @@ function threshold(r: Random, c: Campaign): Plan {
   const seen = new Set<string>(), all = [...lost, ...c.docked.map((name) => ({ name, id: undefined, ours: false })), ...staff]
     .filter((g) => !seen.has(g.name) && seen.add(g.name));
   const people = all.filter((g) => g.name.includes(','));
-  const count = Math.min(8, Math.max(4, 2 + lost.length + c.docked.length) + (c.watch > 1 ? 1 : 0));
+  const count = Math.min(8, Math.max(c.watch > 1 ? 6 : 4, 2 + lost.length + c.docked.length) + (c.watch > 1 ? 1 : 0));
   return {
     units: [
       { kind: 'standing', id: DESK_ID, name: '', at: [30, 6], face: 0, files: ['eye', 'light', 'guest'], look: 'crew', still: true },

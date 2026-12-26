@@ -104,24 +104,14 @@ rough = np.full((S, S), .9, 'f4'); rough[cloth] = (.88+.06*mott)[cloth]; rough[g
 metal = np.zeros((S, S), 'f4'); metal[hard & ~strap] = .7; metal[blue] = .6
 ident = np.where(red | band, 1., 0.)+np.where(strap, .85, 0)
 fill = lambda a: dilate(np.where(M[..., None] if a.ndim == 3 else M, a, 0), M)
-M = Mi
+fidM = M; M = Mi
 save_img(fill(np.clip(out, 0, 1)), 'suit_color.webp', 88)
 save_img(fill(N)*.5+.5, 'suit_normal.webp', 90)
 save_img(fill(np.stack([AO, np.clip(rough, .05, 1), metal], 2)), 'suit_orm.webp', 84)
-save_img(fill(np.stack([ident, dirt, cloth.astype('f4')*1.], 2)), 'suit_mask.webp', 84, 1024)
+# blue: 0 = not cloth, .5 .. 1 = cloth, rising towards seams, hems and the creases of the joints, where frost starts
+from scipy.ndimage import distance_transform_edt as EDT
+line = (seam > .42) | (np.abs(G(band.astype('f4'), 1.6)-.5) < .2) | (~cloth & M) | ~fidM
+near = np.exp(-EDT(~line)*scale/.020); joint = np.where(leg, np.clip(kn-.25, 0, 1), 0)+np.where(arm, np.clip(el-.3, 0, 1), 0)+np.where(tor, np.clip(wa-.25, 0, 1), 0)
+near = np.clip(near*.8+.45*joint, 0, 1)
+save_img(fill(np.stack([ident, dirt, np.where(cloth, .5+.5*near, 0).astype('f4')], 2)), 'suit_mask.webp', 93, 1024)
 np.save('h.npy', h)
-# ---- tiling details: woven cloth normal + fbm, and a noise sheet (fbm, cracks, speckle) ----
-n = 512; yy, xx = np.mgrid[0:n, 0:n]/n
-def tile(f, o, seed):
-    r = 0; a = 1
-    for i in range(o):
-        k = f*2**i; an = np.stack([np.cos(xx*2*np.pi), np.sin(xx*2*np.pi), np.cos(yy*2*np.pi), np.sin(yy*2*np.pi)], -1)*k/6.283
-        q = np.stack([an[..., 0]+an[..., 3]*.37, an[..., 1]+seed, an[..., 2]+an[..., 3]*.93], -1); r = r+a*noise(q.reshape(-1, 3)).reshape(n, n); a *= .55
-    return r
-wv = 32; a = np.sin(xx*2*np.pi*wv); b = np.sin(yy*2*np.pi*wv); ch = (np.floor(xx*wv*2)+np.floor(yy*wv*2)) % 2
-hh = np.where(ch > 0, np.abs(a)*.9+.1*np.abs(b), np.abs(b)*.9+.1*np.abs(a))*(1+.35*tile(40, 2, 5)); hh = G(hh, 1, mode='wrap')
-dx = (np.roll(hh, -1, 1)-np.roll(hh, 1, 1))*1.5; dy = (np.roll(hh, -1, 0)-np.roll(hh, 1, 0))*1.5; DN = nrm(np.stack([-dx, -dy, np.ones_like(dx)], 2))*.5+.5
-fb = tile(4, 6, 1); cr = 1-np.abs(tile(3, 5, 9)); sp = tile(60, 2, 3)
-nn = lambda v: (v-v.min())/(v.max()-v.min())
-def eq(v): return np.argsort(np.argsort(v.ravel())).reshape(v.shape)/v.size
-DN[..., 2] = eq(fb); save_img(DN, 'weave.webp', 82); save_img(np.stack([eq(fb), eq(cr), eq(sp)], 2), 'noise.webp', 82)

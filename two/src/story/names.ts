@@ -25,6 +25,7 @@ export const MANIFESTS = {
     ['DUBOIS, L.', 'loader'],
     ['ERIKSEN, O.', 'master'],
     ['MBEKI, T.', 'assayer'],
+    ['SORENSEN, V.', 'signals'],
   ],
   tallow: [
     ['RAHMAN, F.', 'surgeon'],
@@ -36,6 +37,7 @@ export const MANIFESTS = {
     ['TURNBULL, W.', 'master'],
     ['SINGH, G.', 'nurse'],
     ['ALVAREZ, C.', 'pharmacist'],
+    ['OYELARAN, B.', 'orderly'],
   ],
   threshold: [
     ['MARCHETTI, G.', 'arrivals clerk'],

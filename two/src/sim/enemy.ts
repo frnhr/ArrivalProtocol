@@ -25,17 +25,25 @@ export function takeTurn(c: Ctx, u: Unit, deeds: Deed[]): void {
   if (lock) { dropToFloor(c, u, lock); u.threw = s.turn; look(c); return; }
   const deed: Deed = { by: u.id, path: [at(s, u)], victim: null, takes: [], signs: false };
   deeds.push(deed);
-  let grabs = s.rules.grabs ?? 2;
-  while (actions-- > 0 && u.kind === 'standing' && !has(u.files, 'lock')) {
+  // A file is taken only by a suit that begins its turn next to someone: it comes first, and takes next turn. An empty folder it signs at once.
+  for (let first = true; actions-- > 0 && u.kind === 'standing' && !has(u.files, 'lock'); first = false) {
     notice(c, u);
-    const before = deeds.reduce((n, d) => n + (d.by === u.id ? d.takes.length : 0), 0);
-    if (!act(c, u, deed, deeds, grabs > 0)) break;
-    if (deeds.reduce((n, d) => n + (d.by === u.id ? d.takes.length : 0), 0) > before) grabs--;
+    if (!act(c, u, deed, deeds, first ? 'take' : 'sign')) break;
     notice(c, u);
   }
 }
 
-function act(c: Ctx, u: Unit, first: Deed, deeds: Deed[], mayTake: boolean): boolean {
+/** Whoever heard a shot comes at once: one action, and never a file. The desk is not told of those it cannot see (`ghosts`). */
+export function answer(c: Ctx, heard: readonly Unit[]): void {
+  for (const u of heard) {
+    if (u.kind !== 'standing' || u.stalled || has(u.files, 'lock') || c.ghosts?.has(u.id)) continue;
+    const deed: Deed = { by: u.id, path: [at(c.s, u)], victim: null, takes: [], signs: false };
+    act(c, u, deed, [deed], 'come');
+    notice(c, u);
+  }
+}
+
+function act(c: Ctx, u: Unit, first: Deed, deeds: Deed[], may: 'take' | 'sign' | 'come'): boolean {
   const { s } = c;
   const g = gridOf(s.deck);
   const here = at(s, u);
@@ -55,7 +63,7 @@ function act(c: Ctx, u: Unit, first: Deed, deeds: Deed[], mayTake: boolean): boo
       turnTo(u, prey.at);
       const d = deedOn(prey.id);
       const file = prey.files[0];
-      if (file && !mayTake) return false;
+      if (may === 'come' || (file && may === 'sign')) return false;
       if (!file) { d.signs = true; sign(c, prey, u.id); look(c); return true; }
       d.takes.push(file);
       const room = roomOf(s, u);

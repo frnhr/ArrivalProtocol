@@ -4,14 +4,14 @@ import { die, unitRef } from './files';
 import { at, byId, has, litAt, soundZone, type Ctx } from './know';
 import type { State, Unit } from './types';
 
-/** Per cent. */
-export const oddsAt = (s: State, d: number): number => Math.max(25, (s.rules.close ?? 85) - (s.rules.perTile ?? 5) * Math.max(0, d - 2));
+/** Per cent: 75 up to 2 tiles, 7 less for each further one, never under 25. */
+export const oddsAt = (d: number): number => Math.max(25, 75 - 7 * Math.max(0, d - 2));
 
 export function odds(s: State, who: string, target: string): number | null {
   const u = byId(s, who), v = byId(s, target);
   if (!u || !v || u.kind !== 'crew' || v.kind !== 'standing' || !v.inSight) return null;
   if (!litAt(s, at(s, v)) || !line(s, at(s, u), at(s, v))) return null;
-  return oddsAt(s, dist(u.at, v.at));
+  return oddsAt(dist(u.at, v.at));
 }
 
 export function roll(s: State): number {
@@ -22,20 +22,22 @@ export function roll(s: State): number {
   return (((h ^ (h >>> 16)) >>> 0) / 4294967296) * 100;
 }
 
-export function fire(c: Ctx, u: Unit, v: Unit, worse: number, sure: boolean | null = null): void {
+/** One shot burns the top file. Returns the suits that heard it, wherever they are. */
+export function fire(c: Ctx, u: Unit, v: Unit, worse: number, sure: boolean | null = null): Unit[] {
   const { s } = c;
   const g = gridOf(s.deck);
-  const chance = oddsAt(s, dist(u.at, v.at)) - worse;
+  const chance = oddsAt(dist(u.at, v.at)) - worse;
   u.rounds--;
   const hit = sure ?? roll(s) < chance;
-  const burned = hit ? v.files.slice(0, s.rules.burns ?? 2) : [];
+  const burned = hit ? v.files.slice(0, 1) : [];
   const zone = soundZone(s, g.room[at(s, u)]!);
   const heard: string[] = [];
-  const turned: Unit[] = [];
+  const turned: Unit[] = [], come: Unit[] = [];
   for (const o of s.units) {
     if (o.kind !== 'standing' || o.alive !== null || o.still) continue;
     const hears = zone.has(g.room[at(s, o)]!);
     if (!hears && o !== v) continue;
+    if (hears) come.push(o);
     if (hears && o.inSight) heard.push(o.id);
     if (!o.aware && o.inSight) turned.push(o);
     o.aware = true;
@@ -43,7 +45,7 @@ export function fire(c: Ctx, u: Unit, v: Unit, worse: number, sure: boolean | nu
   }
   c.ev.push({ t: 'shot', who: u.id, target: v.id, odds: chance, hit, burned, heard });
   if (hit) {
-    v.files.splice(0, burned.length);
+    v.files.splice(0, 1);
     for (const file of burned) c.ev.push({ t: 'gone', file, from: unitRef(v) });
     if (has(burned, 'guest')) {
       v.wrecked = true;
@@ -55,4 +57,5 @@ export function fire(c: Ctx, u: Unit, v: Unit, worse: number, sure: boolean | nu
     }
   }
   for (const o of turned) if (o.kind === 'standing') c.ev.push({ t: 'aware', who: o.id, of: u.id });
+  return come;
 }

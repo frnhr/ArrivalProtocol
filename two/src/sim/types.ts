@@ -151,7 +151,7 @@ export interface State {
   result: Result | null;
 }
 /** Numbers that upgrades and later ships change. */
-export interface Rules { rounds: number; reach: number; walk: number; perMotor: number; lampRange: number; burnTurns: number; breath: number; hold: boolean; rollCall: number; signing: boolean; /** After `dock`, this many turns must pass before RIDE IN; the clock running out docks her anyway. Missing = 0. */ dockTurns?: number; burns?: number; close?: number; perTile?: number; grabs?: number; rush?: boolean; lockRest?: boolean }
+export interface Rules { rounds: number; reach: number; walk: number; perMotor: number; lampRange: number; burnTurns: number; breath: number; hold: boolean; rollCall: number; signing: boolean; /** After `dock`, this many turns must pass before RIDE IN; the clock running out docks her anyway. Missing = 0. */ dockTurns?: number }
 
 export interface Result {
   end: 'docked' | 'burned' | 'lost';

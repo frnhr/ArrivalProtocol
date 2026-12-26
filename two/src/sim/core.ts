@@ -1,14 +1,14 @@
 // The mission: how it begins, what may be done, what doing it changes. Never touches the state it is given.
-import { atPanel, at, breathing, budget, byId, count, has, heardNow, living, look, notice, ourCamera, roomOf, spread, sunMask, beside, type Ctx } from './know';
+import { atPanel, at, breathing, budget, byId, count, has, heardNow, living, look, notice, ourCamera, roomOf, soundZone, spread, sunMask, beside, type Ctx } from './know';
 import { HALF, dist, doorBetween, gridOf, idx, inside, line, locked, paths, stepCost, tileOf, touching, trace } from './grid';
 import { breatheAgain, carry, die, dropToFloor, folderOf, openDoor, sameRef, shutDoor, whereIs } from './files';
-import { blockers, order as actingOrder, roomsSign, Segments, takeTurn } from './enemy';
+import { answer, blockers, order as actingOrder, roomsSign, Segments, takeTurn } from './enemy';
 import { fire, odds } from './shot';
 import type { Action, File, FileKind, FolderRef, MissionSetup, Result, Rules, State, Step, Tile, Unit, UnitSpec } from './types';
 
 export const SUIT_SLOTS = 5;
 export const ROOM_SLOTS = 6;
-export const RULES: Rules = { rounds: 2, reach: 3, walk: 2, perMotor: 3, lampRange: 5, burnTurns: 5, breath: 3, hold: false, rollCall: 3, signing: false };
+export const RULES: Rules = { rounds: 1, reach: 3, walk: 2, perMotor: 3, lampRange: 5, burnTurns: 5, breath: 3, hold: false, rollCall: 3, signing: false };
 
 export function createMission(setup: MissionSetup): State {
   const { deck } = setup;
@@ -122,7 +122,7 @@ function putWhy(s: State, file: File, from: FolderRef, to: FolderRef): string | 
   if ('cage' in to && file.kind !== 'guest') return 'The cage only takes guest';
   if (file.kind === 'guest' && 'unit' in to) return 'Guest goes into a room or the cage';
   if (sameRef(from, to)) return null;
-  if (s.rules.lockRest && file.kind === 'lock' && 'unit' in to && byId(s, to.unit)!.threw === s.turn - 1) return 'It threw one off last turn';
+  if (file.kind === 'lock' && 'unit' in to && byId(s, to.unit)!.threw === s.turn - 1) return 'It threw one off last turn';
   if (!('cage' in to) && !s.units.some((p) => p.kind === 'crew' && reachWhy(s, p, to) === null)) return 'Nobody can reach that folder';
   return b.files.length >= b.slots ? 'The folder is full' : null;
 }
@@ -237,8 +237,17 @@ export function perform(c: Ctx, a: Action, hit: boolean | null): void {
       case 'shoot': {
         const v = byId(s, a.target)!;
         spend(u);
+        // Shooting ends that person's turn.
+        u.ap = 0;
         face(u, v.at);
-        fire(c, u, v, 0, hit);
+        const heard = fire(c, u, v, 0, hit);
+        look(c);
+        const loud = soundZone(s, g.room[at(s, u)]!).size > 0, locks = s.doors.map((_, i) => locked(s, i)), motors = motorsNow(s);
+        c.theirs = true;
+        answer(c, heard);
+        // The desk knows that a shot in air is answered, not by whom.
+        if (loud && !c.ghosts) spread(s, locks, motors, 1);
+        c.theirs = false;
         break;
       }
       case 'hold':
@@ -308,6 +317,8 @@ function walk(c: Ctx, u: Unit, to: number): void {
 
 // ---------------------------------------------------------------- the end of a turn
 
+const motorsNow = (s: State): Map<string, number> => new Map(s.units.filter((u) => u.kind === 'standing').map((u) => [u.id, count(u.files, 'motor')]));
+
 function endTurn(c: Ctx): void {
   const { s } = c;
   s.phase = 'theirs';
@@ -316,8 +327,7 @@ function endTurn(c: Ctx): void {
   for (const u of s.units) { u.ap = 0; u.free = 0; }
   c.ev.push({ t: 'turn', whose: 'theirs', turn: s.turn, clock: s.clock });
   const locks = s.doors.map((_, i) => locked(s, i));
-  const motors = new Map(s.lost.map((l) => [l.unit, count(byId(s, l.unit)!.files, 'motor')]));
-  for (const u of s.units) if (u.kind === 'standing') motors.set(u.id, count(u.files, 'motor'));
+  const motors = motorsNow(s);
   for (const u of actingOrder(s, (x) => x.inSight)) if (u.kind === 'standing') takeTurn(c, u, []);
   look(c);
   spread(s, locks, motors);

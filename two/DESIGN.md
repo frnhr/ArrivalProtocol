@@ -39,7 +39,7 @@ Every room and every suit is a folder, and it does what its files do. No file, n
 | `air` | pressure: people breathe, sound travels | you can breathe in vacuum |
 | `motor` | (nothing) | +3 tiles of walk each |
 | `eye` | camera: the room stays visible and in reach after you left | sees suits in the dark up to 5 tiles |
-| `lock` | its doors are sealed | the joints seal: loses its next turn throwing it to the floor |
+| `lock` | its doors are sealed | the joints seal: loses its next turn throwing it to the floor (not two turns running) |
 | `guest` | the room is held: its `eye` sees for them, and it signs in any body lying there | the suit is STANDING |
 
 Orders `dock` and `burn` go only into the helm. Slots: 5 in a suit, 6 in a room. A file lands on TOP. The top is taken or shot
@@ -62,9 +62,9 @@ shows the folder behind it), or from anywhere if its `eye` is ours. From a room,
 standing suit: only the top file, and **each person only once a turn**. `guest` only from an adjacent tile: somebody has to touch it.
 `guest` goes into a room or into the cage (1 slot, always in reach). Our suits refuse it. Files are never deleted, only shot.
 
-**Shoot** (1 action, 2 rounds a mission): 85% at 1-2 tiles, 5 less per further tile, never under 25%. The target must be seen
-and lit. A hit destroys the top TWO files; if `guest` is one, the suit falls for good. In a room with air every standing suit within
-connected air hears it.
+**Shoot** (1 round a mission, and it ends that person's turn): 75% at 1-2 tiles, 7 less per further tile, never under 25%. The target must be seen
+and lit. A hit destroys the top file; if that is `guest`, the suit falls for good. In a room with air every standing suit within
+connected air hears it and comes at once, one action, before anyone else moves.
 
 **Hold** (1 action and 1 round, from the second ship): fires at the first standing suit that moves in sight, 15 points worse.
 
@@ -83,7 +83,7 @@ everyone in it, both sides, loses 1 action of their next turn. Putting it in tak
 
 No dice and no hidden numbers; what one can do is the list of its files. Two actions a turn, nearest to a living person first. Each
 action is the first that applies: (1) a living person adjacent: take their top file, which goes on top of its own folder (full: it
-falls to the room). (2) It sees a living person, or a held room's `eye` does: walk to the nearest and stop adjacent. (3) A body
+falls to the room). Only with the first action: a suit that has just walked up takes next turn, so there is always one turn's warning. (2) It sees a living person, or a held room's `eye` does: walk to the nearest and stop adjacent. (3) A body
 without `guest` is adjacent: copy `guest` into it (from the second ship). (4) It heard a shot or lost sight of someone: go there.
 (5) Called: walk to the airlock and stand in line. Every third turn the next unaware one on the manifest is called. Otherwise it
 stands still. A locked room stops them.
@@ -96,7 +96,7 @@ When a standing suit is lost from sight, every tile it could have reached since 
 ## The helm
 
 One person at the helm, one action, cannot be changed.
-- `dock`: the remaining turns are yours; RIDE IN ends it. Everything aboard comes home: people, files, and every `guest` not in the
+- `dock`: she lines up for 4 turns, and the standing do not wait. Then RIDE IN ends it. Everything aboard comes home: people, files, and every `guest` not in the
   cage. **Each guest that docks walks onto the station**, and stands there in the last mission.
 - `burn`: 5 turns to get everyone to the airlock, where the dead have been lining up. Aft is down: moving aft costs half, forward
   double, for both sides. Only who and what is in the airlock comes home.
@@ -109,19 +109,19 @@ UNACCOUNTED: 2. ROOMS NOT SEEN: 1.`
 Six people, a store of files. Choose three, drag files into their suits (a suit starts with `light, motor, air`; plus one from the
 store), board, come home or not. Survivors join. Dead stay on the list, struck out. A guest in the cage gives one line of the
 Protocol and one of two permanent changes.
-1. **KESTREL**, ice tug. 10 turns, 5 rooms, one route, crew 4: a body, two standing (one with 3 files, one with 4), one alive behind
+1. **KESTREL**, ice tug. 10 turns, 5 rooms, one route, crew 4: a body, two standing (4 and 5 files), one alive behind
    a lock. Files `light air motor lock guest`. Fixed the first time.
-2. **ANNA MERRILL**, ore carrier. 14 turns, 8 rooms, two routes, crew 6: a body, four standing (one lampless), one alive. Windows with moving sun,
+2. **ANNA MERRILL**, ore carrier. 10 turns, 8 rooms, two routes, crew 7: a body, five standing (two lampless, with `eye`; two on the bridge), one alive. Windows with moving sun,
    `eye`, hold, signing in of bodies.
-3. **TALLOW**, hospital tender. 14 turns, 8 rooms, crew 9: three alive in a sealed ward, three bodies on the way, three standing.
+3. **TALLOW**, hospital tender. 9 turns, 8 rooms, crew 10: three alive in a sealed ward, one body on the way, six standing.
    Almost no air. Her helm holds the original checklist with Threshold's signature.
-4. **THRESHOLD**. The duty office is the helm. Guests that docked and people you lost stand here under their names.
+4. **THRESHOLD**. 12 turns. The duty office is the helm. Six standing or more. Guests that docked and people you lost stand here under their names.
 Then ANOTHER WATCH: ships 1 to 3 on new seeds, one more standing, one turn less.
 
 The desk always shows the result of doing nothing: who will be reached and which file goes. Hovering an action shows the change.
 
 ## What good looks like
 
-A sensible player wins ship 1 about 85% of the time and loses at least one file; ship 2 about 65%; ship 3 about 50%. Shooting
+A sensible player wins ship 1 about 85% of the time and loses at least one file; ship 2 about 65%; ship 3 about 50%; Threshold about 55%. Shooting
 everything and hiding with lamps off both lose more than half of ship 2. At the helm at least half of the runs still have a guest
-known or unaccounted for.
+known or unaccounted for. What the bots say about it now, and where it falls short: docs/BALANCE.md.

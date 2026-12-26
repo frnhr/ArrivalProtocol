@@ -183,8 +183,15 @@ test('a lock in a suit costs its next turn and lands on the floor, for both side
   p.do({ t: 'file', who: 'p0', file: file(room(p.s, 'A'), 'k'), to: { unit: 'p0' } });
   refuse(p, walk('p0', 5, 1), /sealed/);
   p.end();
-  assert.ok(short(p.u('u0')).startsWith('k') && p.u('u0').at[0] === 5, 'it took the lock and is stuck with it');
-  eq(short(p.u('p0')), 'lm');
+  eq([p.u('u0').at, short(p.u('p0')), short(room(p.s, 'A'))], [[5, 1], 'lm', 'k']);
+});
+test('the same suit cannot be locked two turns running', () => {
+  const p = new Play(board({ map: HALL, team: [{ at: [4, 1], files: 'lm' }], units: [{ at: [6, 1], files: 'g' }], rooms: { A: 'k' } }));
+  const lock: Action = { t: 'file', who: 'p0', file: file(room(p.s, 'A'), 'k'), to: { unit: 'u0' } };
+  p.do(lock).end();
+  refuse(p, lock, /threw one/);
+  p.end();
+  assert.equal(why(p.s, lock), null);
 });
 test('air out of a room: everyone in it loses one action; air in takes two turns', () => {
   const p = new Play(board({ ...PAIR, team: [{ at: [1, 1], files: 'la' }], units: [{ at: [9, 1], files: 'mg' }], rooms: { A: 'a', B: 'a' } }));
@@ -218,19 +225,21 @@ test('without air three turns, then dead; any air stops the count', () => {
 
 // ---------------------------------------------------------------- shooting
 
-test('odds: 85 up to 2 tiles, 5 less for each further, never under 25; needs light and a line', () => {
+test('odds: 75 up to 2 tiles, 7 less for each further, never under 25; needs light and a line', () => {
   const s = board({ map: ['A'.repeat(30)], team: [{ at: [0, 0], files: 'e' }], units: [{ at: [4, 0], files: 'g' }, { at: [29, 0], files: 'lg' }] });
   eq([odds(s, 'p0', 'u0'), odds(s, 'p0', 'u1')], [null, 25]);
   const near = board({ map: [...HALL], team: [{ at: [0, 1], files: 'l' }], units: [{ at: [2, 0], files: 'lg' }, { at: [5, 1], files: 'lg' }, { at: [18, 2], files: 'lg' }] });
-  eq(['u0', 'u1', 'u2'].map((u) => odds(near, 'p0', u)), [85, 70, 25]);
+  eq(['u0', 'u1', 'u2'].map((u) => odds(near, 'p0', u)), [75, 54, 25]);
 });
-test('a hit burns the top two; with the guest gone it never stands again; two rounds a mission', () => {
+test('a hit burns the top file and ends that turn; with the guest gone it never stands again', () => {
   for (let seed = 1; seed < 8; seed++) {
-    const p = new Play(board({ seed, map: HALL, team: [{ at: [0, 1], files: 'l' }], units: [{ at: [2, 1], files: 'lmg' }], rules: { signing: true } }));
+    const p = new Play(board({ seed, map: HALL, team: [{ at: [0, 1], files: 'l' }], units: [{ at: [2, 1], files: 'lg' }], rules: { signing: true, rounds: 2 } }));
     p.do({ t: 'shoot', who: 'p0', target: 'u0' });
     const e = p.of('shot')[0]!;
-    assert.equal(e.odds, 85);
-    eq(short(p.u('u0')), e.hit ? 'g' : 'lmg');
+    assert.equal(e.odds, 75);
+    assert.equal(p.u('p0').ap, 0);
+    eq(short(p.u('u0')), e.hit ? 'g' : 'lg');
+    p.s = { ...p.s, units: p.s.units.map((u) => (u.id === 'p0' ? { ...u, ap: 2 } : u)) };
     p.do({ t: 'shoot', who: 'p0', target: 'u0' });
     if (e.hit && p.of('shot')[0]!.hit) eq([p.u('u0').kind, p.u('u0').wrecked, p.of('fall')[0]!.why], ['body', true, 'shot']);
     refuse(new Play({ ...p.s, units: p.s.units.map((u) => ({ ...u, ap: 2 })) }), { t: 'shoot', who: 'p0', target: 'u0' }, /No rounds|Not a standing/);
@@ -242,6 +251,8 @@ test('a shot is heard in all connected air, and not at all in vacuum', () => {
   eq(forecast(loud.s, null).heard, ['A', 'B']);
   loud.do({ t: 'shoot', who: 'p0', target: 'u0' });
   eq([loud.u('u1').aware, loud.u('u1').goal], [true, [0, 1]]);
+  assert.ok(loud.u('u1').at[0] < 9, 'and it comes at once');
+  eq(short(loud.u('p0')), 'la');
   const quiet = new Play(board({ ...b, rooms: {} }));
   eq(forecast(quiet.s, null).heard, []);
   quiet.do({ t: 'shoot', who: 'p0', target: 'u0' });
@@ -253,18 +264,21 @@ test('hold fires at the first suit that moves in sight, 15 points worse', () => 
   const p = new Play(board({ ...b, rules: { hold: true } }));
   p.do({ t: 'hold', who: 'p0' }).end();
   const e = p.of('shot');
-  eq([e.length, e[0]!.odds, p.u('p0').rounds, p.u('p0').hold], [1, 85 - 5 * 9 - 15, 1, false]);
+  eq([e.length, e[0]!.odds, p.u('p0').rounds, p.u('p0').hold], [1, 25 - 15, 0, false]);
   const still = new Play(board({ map: HALL, team: b.team, rules: { hold: true } })).do({ t: 'hold', who: 'p0' }).end();
-  assert.equal(still.u('p0').rounds, 2, 'the round is kept if nothing moved');
+  assert.equal(still.u('p0').rounds, 1, 'the round is kept if nothing moved');
 });
 
 // ---------------------------------------------------------------- the standing
 
-test('it walks to the nearest it sees, stops beside, and takes the top file', () => {
+test('it walks to the nearest it sees and stops beside; the turn after, it takes the top file', () => {
   const p = new Play(board({ map: HALL, team: [{ at: [2, 1], files: 'lma' }], units: [{ at: [7, 1], files: 'mg' }] }));
   const f = forecast(p.s, null);
-  eq(f.threats.map((t) => [t.by, t.victim, t.takes.map((x) => x.kind), t.signs]), [['u0', 'p0', ['light'], false]]);
-  eq(f.left.p0!.map((x) => x.kind), ['motor', 'air']);
+  eq(f.threats.map((t) => [t.by, t.victim, t.takes.map((x) => x.kind), t.signs]), [['u0', 'p0', [], false]]);
+  eq(f.left.p0!.map((x) => x.kind), ['light', 'motor', 'air']);
+  p.end();
+  eq([p.u('u0').at, short(p.u('p0'))], [[3, 1], 'lma']);
+  eq(forecast(p.s, null).threats[0]!.takes.map((x) => x.kind), ['light']);
   p.end();
   eq([p.u('u0').at, short(p.u('u0')), short(p.u('p0'))], [[3, 1], 'lmg', 'ma']);
   assert.ok(p.of('file').every((e) => e.how === 'taken' && e.by === 'u0'));
@@ -272,7 +286,7 @@ test('it walks to the nearest it sees, stops beside, and takes the top file', ()
 test('what does not fit its folder falls to the room', () => {
   const p = new Play(board({ map: HALL, team: [{ at: [2, 1], files: 'lma' }], units: [{ at: [3, 1], files: 'aaaag' }], rooms: { A: 'mmmmmm' } }));
   p.end();
-  eq([short(p.u('u0')), short(p.u('p0')), short(room(p.s, 'A'))], ['aaaag', 'a', 'mlmmmmmm']);
+  eq([short(p.u('u0')), short(p.u('p0')), short(room(p.s, 'A'))], ['aaaag', 'ma', 'lmmmmmm']);
 });
 test('someone with an empty folder is signed in, walks for the airlock, and comes back when the guest is pulled in time', () => {
   const make = () => new Play(board({ map: ['AAAABBBBBBBBBBBBBB', 'AAAABBBBBBBBBBBBBB'], doors: [[[3, 0], [4, 0]]], team: [{ at: [15, 0], files: 'a' }, { at: [16, 0], files: 'la' }], units: [{ at: [14, 0], files: 'g' }], rooms: { B: 'la', A: 'l' } }));
@@ -387,7 +401,8 @@ test('a forecast of an action gives nothing away and a forecast of a shot shows 
   const f = forecast(p.s, null);
   assert.equal(f.threats[0]!.victim, 'p0');
   eq(forecast(p.s, { t: 'shoot', who: 'p0', target: 'u0' }).ifHit, true);
-  eq(forecast(p.s, { t: 'shoot', who: 'p0', target: 'u0' }).threats, []);
+  const q = new Play(board({ map: HALL, team: [{ at: [0, 1], files: 'l' }], units: [{ at: [4, 1], files: 'g' }] }));
+  eq([forecast(q.s, null).threats.length, forecast(q.s, { t: 'shoot', who: 'p0', target: 'u0' }).threats.length], [1, 0]);
 });
 test('apply leaves its input alone', () => {
   const s = board({ map: HALL, team: [{ at: [0, 1], files: 'lm' }], units: [{ at: [9, 1], files: 'mg' }] });

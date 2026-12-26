@@ -224,14 +224,14 @@ function narrow(s: State): void {
   }
 }
 
-/** Their turn is over: spread the hatching by the furthest each lost suit can have walked. */
-export function spread(s: State, lockedBefore: boolean[], motorsBefore: ReadonlyMap<string, number>): void {
+/** Their turn is over: spread the hatching by the furthest each lost suit can have walked (one walk after a shot). */
+export function spread(s: State, lockedBefore: boolean[], motorsBefore: ReadonlyMap<string, number>, walks = 2): void {
   const g = gridOf(s.deck);
   const none = new Uint8Array(g.w * g.h);
   for (const l of s.lost) {
     const u = byId(s, l.unit)!;
     const motors = Math.max(count(u.files, 'motor'), motorsBefore.get(u.id) ?? 0);
-    const max = 2 * HALF * (s.rules.walk + s.rules.perMotor * motors);
+    const max = walks * HALF * (s.rules.walk + s.rules.perMotor * motors);
     const p = paths(s, l.could, none, max, lockedBefore);
     l.could = g.tiles.filter((t) => p.cost[t]! >= 0);
   }
