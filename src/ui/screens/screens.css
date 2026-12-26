@@ -270,6 +270,7 @@ button.start:hover { border-color: var(--you); translate: 0 -3px; } .start[aria-
 }
 /* Phones held sideways (isShort in kit.ts): the title gives the dialog the right side, the map folds its dock into icons. */
 @media (max-height: 480px) {
+  .settings-win .fw-body { gap: 5px; padding: 8px 18px 10px; } .settings-win .set-row, .settings-win .btn { min-height: 32px; }
   .logo { font-size: min(8.4vw, 17vh); top: 5vh; white-space: nowrap; } .word { display: inline-block; } .word + .word { margin-left: .26em; }
   .dlg-float { top: auto; bottom: 62px; right: 5vw; } .update-dlg { width: 380px; } .update-dlg .dlg-body { grid-template-columns: 1fr; padding: 14px 18px 16px; } .update-dlg .dlg-bar { height: 34px; } .big-mark { display: none; }
   .landed { bottom: 68px; } .landed b { font-size: 30px; } .title-foot { bottom: 16px; }

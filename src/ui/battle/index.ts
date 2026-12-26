@@ -600,7 +600,7 @@ export function createBattleUi(host: HTMLElement, stage: Stage): BattleHud {
   function onKey(e: KeyboardEvent): void {
     // By its place, too: on many keyboards that key is a dead one. The slash is where every keyboard can type it.
     const place = e.code === 'Backquote' && !e.ctrlKey && !e.metaKey && !e.altKey;
-    if (root.hidden || terminal.typing || !(place || e.key === '`' || e.key === '/')) return;
+    if (root.hidden || terminal.typing || document.querySelector('.ap-screen') || !(place || e.key === '`' || e.key === '/')) return;
     e.preventDefault();
     terminal.show(true);
   }

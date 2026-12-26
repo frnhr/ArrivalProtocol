@@ -43,6 +43,8 @@
 :is(.mini, .slim) .bt-crew { display: none; }
 .wide.crewed .bt-crew { display: flex; top: -21px; }
 .mine .bt-crew { top: 3px; height: 19px; font-size: 13px; }
+/* On the way down what burns matters more, and the people are counted in the corner. */
+.mine.heated .bt-crew { display: none; }
 
 /* Falling into the planet: beats left, under the window. */
 .bt-ttl { position: absolute; left: 0; top: 100%; margin-top: 3px; height: 17px; display: none; align-items: center; padding: 0 5px; border-radius: 3px; background: rgba(8, 13, 20, .85); color: var(--ink); font-weight: 700; }

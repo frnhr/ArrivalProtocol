@@ -58,6 +58,7 @@ export class Bars {
   }
 
   open(s: State): void {
+    this.installShown = -1;                              // another run may have ended far from here: start at the truth
     this.gate.open();
     this.people.open(s);
     this.resized();

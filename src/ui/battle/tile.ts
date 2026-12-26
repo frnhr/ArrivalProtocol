@@ -49,7 +49,7 @@ export function countdown(s: State, b: Body, index: number): { left: number; tot
   const rate = index > 0 && b.files[index - 1]!.kind === 'clock' ? 2 : 1;
   return {
     left: Math.max(0, f.t / BEAT / rate), total: Math.ceil(def.period / rate), filling: false,
-    stalled: b.asleep > 0 || (WEAPONS.has(f.kind) && !bodyById(s, b.target)),
+    stalled: b.asleep > 0 || (WEAPONS.has(f.kind) && !bodyById(s, b.target)) || (f.kind === 'forge' && s.entry !== null && s.entry.count > 0),
   };
 }
 

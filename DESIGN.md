@@ -22,7 +22,7 @@ and its program at once. Files are physical machines on the hull: steal the gun 
 
 **Time runs only while a file moves.** A file's size is how many beats that takes. That is the only cost in the game.
 
-## Rules (the code is `src/sim`; the numbers are `src/sim/files.ts`)
+## Rules (the code is `src/sim`; the numbers are in `files.ts`, `encounters.ts` and `run.ts` there)
 
 1. Things do what their files do. No file, no function. A file in the beam is off and cannot be hit.
 2. Drag any file to any folder. On a white ship it lands on top. Drop it in open space and it floats there, still
@@ -79,13 +79,16 @@ The picture is a bright, sunlit, *moving* space scene with crisp terminal window
 - **Colour law.** Cyan `#3fe0ff` = you and your hands. Amber `#ffb347` = people, freed ships. White `#f4f8ff` = the
   update. Red `#ff3b4e` = about to hurt. Nothing else in the UI or on hulls uses those four. Neutral hulls and rocks are
   graphite, rust and bone; the planets carry the free colour.
-- **Regions.** 0 TIDEWATER: teal ocean world, gold dawn on the limb, storm swirls, city lights on the night side.
-  1 CINDER REACH: rust and ember world, dust, cracks of lava at night, hard orange sun. 2 THE LONG COLD: pale violet ice
-  giant with bands and a ring, blue-white sun. 3 ARRIVAL: green and blue, soft clouds, no lights at all.
+- **Regions.** A region has one sky, sun and dust, and four worlds that share it; the system's seed picks one, the same on the
+  map and in battle (`src/render/worlds.ts` and `WORLDS` in `src/ui/screens/starmap.ts`: keep the two in step). 0 TIDEWATER: teal
+  and blue seas and one pale gas giant, gold dawn on the limb, storm swirls, city lights on the night side. 1 CINDER REACH: rust
+  and ember worlds, cracks of lava at night, a banded gas giant, a desert, hard orange sun. 2 THE LONG COLD: violet gas giants
+  with a ring, ice worlds, blue-white sun. 3 ARRIVAL: one world, green and blue, soft clouds, dark until you land people: every
+  light there is somebody you brought home. A derelict's system is a dead grey world.
 - **Camera.** Fixed tilt of about 50 degrees over a flat battle plane (`x` -17..17, `z` -8.5..8.5; one unit is about
   30 px at 1440x900), the planet filling the space below, its curved limb and the stars in the top fifth of the frame.
   Slight parallax with the pointer. Never free, never rolled.
-- **Big, few subjects.** Ships are 130-260 px long. Files are chunky machines along the spine in folder order, nose first:
+- **Big, few subjects.** Ships are 165-300 px long at 1440x900, the bosses 310-400. Files are chunky machines along the spine in folder order, nose first:
   the top file is the nose, so the nose visibly burns first.
 - **Frozen is not dead.** While time is stopped, flames flicker, dust drifts, clouds turn, city lights twinkle, windows
   shimmer; colour cools and dims a little and sound goes under water. When time runs, colour and sound slam open.

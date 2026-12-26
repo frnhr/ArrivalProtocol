@@ -150,12 +150,13 @@ export class FolderWindow implements Placed {
     on.toggle('crewed', b.crew > 0);
     on.toggle('shaded', this.mine && look.sun > 0 && !look.sunlit.has(b.id));
     setText(this.crewCount, String(b.crew));
-    // The way down: how many files the fire still takes from this hull, red while it is more than lie over the last one.
+    // The way down: how many files the fire still takes from this hull. Red while that is more than it can lose: the
+    // files over you, or all of a follower's, since an empty hull still flies until the next burn.
     const heat = b.id === s.youBody || b.freed ? burnsLeft(s, b) : 0;
     on.toggle('heated', heat > 0);
     if (heat > 0) {
-      setText(this.heatCount, this.mine ? `${heat} to burn` : String(heat));
-      on.toggle('short', heat >= (this.mine ? b.files.findIndex((f) => f.kind === 'you') + 1 : b.files.length));
+      setText(this.heatCount, this.mine && !this.view.compact ? `${heat} to burn` : String(heat));
+      on.toggle('short', heat > (this.mine ? b.files.findIndex((f) => f.kind === 'you') : b.files.length));
     }
     // A hull that is going to fall says so; a missile's own long fuse is nobody's business.
     const falling = b.ttl !== null && b.ttl <= (b.hull === 'missile' ? 4 : 14) * BEAT;

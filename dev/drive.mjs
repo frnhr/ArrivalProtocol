@@ -10,10 +10,10 @@ const SAVE_VERSION = 2;
  * `save` and `daily` seed the two run slots with a Run, or with { run, fight } to land in the middle of a battle. `meta` seeds
  * the progress. `init` runs in the page before the game does: the place to break localStorage. `touch` makes it a touch screen.
  */
-export async function launch({ base = 'http://127.0.0.1:5173/', out = '.', size = [1440, 900], save = null, daily = null, meta = null, query = '', speed = 1,
+export async function launch({ base = 'http://127.0.0.1:5173/', out = '.', size = [1440, 900], scale = 1, save = null, daily = null, meta = null, query = '', speed = 1,
   touch = false, reducedMotion = false, init = null } = {}) {
   const browser = await chromium.launch();
-  const page = await browser.newPage({ viewport: { width: size[0], height: size[1] }, hasTouch: touch, reducedMotion: reducedMotion ? 'reduce' : 'no-preference' });
+  const page = await browser.newPage({ viewport: { width: size[0], height: size[1] }, deviceScaleFactor: scale, hasTouch: touch, reducedMotion: reducedMotion ? 'reduce' : 'no-preference' });
   const errors = [];
   page.on('console', (m) => { if (m.type() === 'error') { errors.push(m.text()); console.log('[error]', m.text().slice(0, 400)); } });
   page.on('pageerror', (e) => { errors.push(e.message); console.log('[pageerror]', e.message, (e.stack ?? '').split('\n').slice(1, 4).join(' | ')); });

@@ -25,7 +25,8 @@ npm run dev          # http://localhost:5173/
 | Hold SPACE | Lets time run |
 | Click the gate, J or Enter | Jumps, once the gate is lit |
 | U or Ctrl+Z | Rewinds, with an `undo.exe` aboard |
-| Esc, M | Pause, mute |
+| `/` | Types orders instead: `mv missile/bomb.sys lancer/`, `aim`, `fly`, `rm`, `sleep`, `jump`; TAB finishes a word |
+| Esc or P, M | Pause, mute |
 
 It needs WebGL2 and is made for a mouse and a laptop screen or larger.
 

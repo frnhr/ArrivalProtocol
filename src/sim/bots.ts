@@ -311,5 +311,4 @@ export function play(s0: State, p: Policy, maxBeats = 45): Report {
   };
 }
 
-export const bodyLine = (b: Body): string => `${b.name}#${b.id}[${b.files.map((f) => f.kind).join(',')}]`;
 export { FILES, TUNE };

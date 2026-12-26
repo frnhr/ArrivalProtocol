@@ -3,7 +3,7 @@ import type { ComboId } from '../sim/types';
 import { STAMPS } from '../ui/screens/stamps';
 
 /** What it takes to tell somebody about a run: a patch note in plain text. The terminal look is the joke. */
-export function changelog(run: Run, end: { killer: string | null; lastCommand: string | null }, address: string): string {
+export function changelog(run: Run, end: { killer: string | null; lastCommand: string | null }, address: string | null): string {
   const won = run.done === 'home', n = (x: number): string => Math.round(x).toLocaleString('en-US');
   const crossed = Math.min(COLS, run.battles);
   const bar = won ? '#'.repeat(COLS) : `${'#'.repeat(crossed)}X`.slice(0, COLS).padEnd(COLS, '.');
@@ -17,6 +17,6 @@ export function changelog(run: Run, end: { killer: string | null; lastCommand: s
       ...(end.lastCommand ? [`Last command: ${end.lastCommand}`] : []),
       ...(end.killer ? [`Updated by: ${end.killer}`] : []),
     ]),
-    address,
+    ...(address ? [address] : []),
   ].join('\n');
 }

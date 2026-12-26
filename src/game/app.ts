@@ -27,6 +27,8 @@ const UNDER_OUTCOME = 0.7, UNDER_MENU = 0.55;
 /** Seconds before the ghost hand helps: at first, after a lost opening battle, and in the second battle. */
 const HINT_FIRST = 3.5, HINT_RETRY = 0.8, HINT_SECOND = 12;
 const MAX_BETA = 3;
+/** Where others find the game. Inside a page that embeds it nobody can use the address. */
+const whereItIs = window.top === window ? location.origin + location.pathname : null;
 
 type Next = AfterRun['next'];
 
@@ -281,7 +283,7 @@ export async function play(host: HTMLElement): Promise<never> {
     if (run.daily && (!meta.daily || run.daily > meta.daily.date || run.daily === meta.daily.date && home > meta.daily.people)) {
       meta.daily = { date: run.daily, people: home, systems: run.battles };
     }
-    meta.pending = { run, choices, nextVersion: versionOf(meta), changelog: changelog(run, end, location.origin + location.pathname), ...end, best: meta.best };
+    meta.pending = { run, choices, nextVersion: versionOf(meta), changelog: changelog(run, end, whereItIs), ...end, best: meta.best };
     meta.best = further(meta.best, { home, systems: run.battles });
     saveMeta(meta);
     clearRun(slot);

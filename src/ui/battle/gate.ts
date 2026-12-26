@@ -91,6 +91,7 @@ export class Gate {
 
   open(): void {
     this.lit = false;
+    this.el.classList.remove('lit');
     this.button.classList.remove('lit');
     this.notched = null;
     this.list(null, 0);
