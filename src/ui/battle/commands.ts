@@ -13,7 +13,7 @@ const SELF = new Set(['me', 'you', 'home', 'self', '~', '.']);
 export function commandText(a: Action, s: State): string {
   const slug = (id: number): string => {
     const b = bodyById(s, id);
-    return b ? bodySlug(s, b) : 'space';
+    return b ? bodySlug(b) : 'space';
   };
   switch (a.type) {
     case 'move': {
@@ -50,7 +50,7 @@ function findBody(s: State, typed: string): Body | null {
   if (SELF.has(name.toLowerCase())) return bodyById(s, s.youBody) ?? null;
   // What the window says comes first: VOODOO is a warden, but "warden" means the one called WARDEN.
   const named = s.bodies.filter((b) => b.hull !== 'loose');
-  return loose(named, (b) => [bodySlug(s, b)], name) ?? loose(named, (b) => [b.hull], name);
+  return loose(named, (b) => [bodySlug(b)], name) ?? loose(named, (b) => [b.hull], name);
 }
 
 /** By name, or by slot number: `lancer/2` is the second file from the top. */
@@ -152,9 +152,9 @@ export function completeCommand(text: string, s: State): string {
   if (cut < 0) {
     const b = findBody(s, word || 'me');
     const verb = head.trim().split(/\s+/)[0];
-    return b ? `${head}${bodySlug(s, b)}${verb === 'aim' || verb === 'fly' ? ' ' : '/'}` : text;
+    return b ? `${head}${bodySlug(b)}${verb === 'aim' || verb === 'fly' ? ' ' : '/'}` : text;
   }
   const body = findBody(s, word.slice(0, cut));
   const file = body && inFolder(body, word.slice(cut + 1));
-  return body && file ? `${head}${bodySlug(s, body)}/${FILES[file.kind].name} ` : text;
+  return body && file ? `${head}${bodySlug(body)}/${FILES[file.kind].name} ` : text;
 }

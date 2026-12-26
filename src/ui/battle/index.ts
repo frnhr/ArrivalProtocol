@@ -13,7 +13,6 @@ import { div, kick, setAttr, svg } from './dom';
 import { Effects } from './effects';
 import { Cargo, Demo, HandView, WHY } from './hand';
 import { follow, layout, type Box, type Circle } from './layout';
-import { forgetNames } from './names';
 import { Terminal } from './terminal';
 import type { Outlook } from './tile';
 import { TipView, type Tip } from './tip';
@@ -513,7 +512,6 @@ export function createBattleUi(host: HTMLElement, stage: Stage): BattleHud {
       view.first = opts.first ?? false;
       moved = !view.first;
       bars.clock.hideKey(!moved);
-      forgetNames();
       voice.hush();
       ui.setQueued(null);
       for (const w of [...windows.values()]) closeWindow(w, null);

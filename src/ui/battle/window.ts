@@ -4,7 +4,6 @@ import type { Body, HullKind, State } from '../../sim/types';
 import { SIGNS } from '../icons';
 import { clamp, div, kick, setText, svg } from './dom';
 import type { Box, Placed } from './layout';
-import { bodyTitle } from './names';
 import { Tile, type Outlook } from './tile';
 
 export type Theme = 'mine' | 'white' | 'freed' | 'plain';
@@ -126,7 +125,7 @@ export class FolderWindow implements Placed {
   sync(s: State, b: Body, look: Outlook, entering: Map<number, string>, deathAt: number | undefined): void {
     const theme = themeOf(s, b), on = this.el.classList;
     if (theme !== this.theme) { this.theme = theme; this.el.dataset['theme'] = theme; }
-    setText(this.title, bodyTitle(s, b));
+    setText(this.title, b.name);
     setText(this.nap, b.asleep > 0 ? `z ${Math.ceil(b.asleep / BEAT)}` : '');
     on.toggle('asleep', b.asleep > 0);
     on.toggle('closed', closed(b));
